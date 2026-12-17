@@ -1,0 +1,239 @@
+{% extends 'base.html' %}
+{% block title %}RunGuard Ops · Edge System &amp; GPU Telemetry{% endblock %}
+{% block content %}
+<section class="page" style="max-width: 1140px; margin: 0 auto; padding: 2rem 1.25rem;">
+  <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:1rem;">
+    <div>
+      <p class="eyebrow">RunGuard Ops · Edge AIOps</p>
+      <h1>Live Host &amp; GPU Telemetry</h1>
+      <p class="lead">
+        Zero-API-key local telemetry (<code>psutil</code> + <code>nvidia-smi</code>) persisted to SQLite,
+        with multi-horizon forecasting and threshold/residual anomaly alerts.
+      </p>
+    </div>
+    <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+      <select id="ops-freq" style="padding:0.45rem 0.65rem; border-radius:var(--radius-sm); background:var(--panel); color:var(--text); border:1px solid var(--border);">
+        <option value="1h" selected>Hourly (1h, 6h, 24h)</option>
+        <option value="1min">Per-Minute (1m, 6m, 24m)</option>
+      </select>
+      <button type="button" id="ops-sample-now" class="btn small">Record Sample Now</button>
+      <button type="button" id="ops-refresh" class="btn small primary">Refresh</button>
+    </div>
+  </div>
+
+  <!-- Top KPI summary cards -->
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:1rem; margin-top:1.5rem;">
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1rem;">
+      <div style="font-size:0.8rem; color:var(--text-secondary);">Overall Health</div>
+      <div id="ops-health" style="font-size:1.35rem; font-weight:800; margin-top:0.2rem;">Loading...</div>
+    </div>
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1rem;">
+      <div style="font-size:0.8rem; color:var(--text-secondary);">SQLite Samples Stored</div>
+      <div id="ops-samples" style="font-size:1.35rem; font-weight:800; margin-top:0.2rem;">—</div>
+    </div>
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1rem;">
+      <div style="font-size:0.8rem; color:var(--text-secondary);">Active Alerts</div>
+      <div id="ops-alert-count" style="font-size:1.35rem; font-weight:800; margin-top:0.2rem;">—</div>
+    </div>
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1rem;">
+      <div style="font-size:0.8rem; color:var(--text-secondary);">Last Updated (UTC)</div>
+      <div id="ops-updated" style="font-size:0.95rem; font-weight:600; margin-top:0.45rem;">—</div>
+    </div>
+  </div>
+
+  <!-- Active alerts banner -->
+  <div id="ops-alerts-box" style="margin-top:1.25rem; background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1rem;">
+    <div style="font-weight:700; margin-bottom:0.4rem;">Active Alerts</div>
+    <div id="ops-alerts-list" style="font-size:0.9rem; color:var(--text-secondary);">Checking system health...</div>
+  </div>
+
+  <!-- Table 1: Live Host & GPU Telemetry Snapshot -->
+  <div style="margin-top:1.25rem; background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1.25rem;">
+    <h2 style="font-size:1.1rem; margin-bottom:0.75rem;">Live Host &amp; GPU Snapshot</h2>
+    <div style="overflow-x:auto;">
+      <table style="width:100%; border-collapse:collapse; font-size:0.9rem;">
+        <thead>
+          <tr style="border-bottom:1px solid var(--border); text-align:left; color:var(--text-secondary);">
+            <th style="padding:0.55rem;">Metric</th>
+            <th style="padding:0.55rem; text-align:right;">Current Value</th>
+            <th style="padding:0.55rem;">Unit</th>
+            <th style="padding:0.55rem; text-align:right;">Warn / Critical</th>
+            <th style="padding:0.55rem;">Status</th>
+          </tr>
+        </thead>
+        <tbody id="ops-snapshot-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Table 2: Multi-Horizon Forecast & Alert Summary -->
+  <div style="margin-top:1.25rem; background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1.25rem;">
+    <h2 style="font-size:1.1rem; margin-bottom:0.75rem;">Multi-Horizon Forecast Summary</h2>
+    <div style="overflow-x:auto;">
+      <table style="width:100%; border-collapse:collapse; font-size:0.9rem;">
+        <thead>
+          <tr style="border-bottom:1px solid var(--border); text-align:left; color:var(--text-secondary);">
+            <th style="padding:0.55rem;">Metric</th>
+            <th style="padding:0.55rem; text-align:right;">Current</th>
+            <th style="padding:0.55rem;">Forecast State</th>
+            <th style="padding:0.55rem; text-align:right;">+1 Step</th>
+            <th style="padding:0.55rem; text-align:right;">+6 Steps</th>
+            <th style="padding:0.55rem; text-align:right;">+24 Steps</th>
+            <th style="padding:0.55rem;">Notes</th>
+          </tr>
+        </thead>
+        <tbody id="ops-forecast-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Live Telemetry History Chart -->
+  <div style="margin-top:1.25rem; background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1.25rem;">
+    <h2 style="font-size:1.1rem; margin-bottom:0.75rem;">Recent Telemetry History (SQLite)</h2>
+    <canvas id="ops-history-chart" height="100"></canvas>
+    <p id="ops-history-status" style="font-size:0.85rem; color:var(--text-secondary); margin-top:0.5rem;"></p>
+  </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<script>
+(() => {
+  const THRESHOLDS = {
+    cpu_pct: { label: 'CPU Utilization', unit: '%', warn: 85, crit: 95 },
+    ram_pct: { label: 'RAM Utilization', unit: '%', warn: 85, crit: 95 },
+    gpu_vram_pct: { label: 'GPU VRAM Utilization', unit: '%', warn: 85, crit: 95 },
+    gpu_temp_c: { label: 'GPU Temperature', unit: '°C', warn: 80, crit: 90 },
+    gpu_util_pct: { label: 'GPU Core Utilization', unit: '%', warn: 90, crit: 98 },
+    disk_read_mb_s: { label: 'Disk Read Throughput', unit: 'MB/s', warn: 250, crit: 500 },
+    disk_write_mb_s: { label: 'Disk Write Throughput', unit: 'MB/s', warn: 250, crit: 500 },
+  };
+
+  let historyChart = null;
+  const freqSelect = document.getElementById('ops-freq');
+
+  function statusColor(status) {
+    if (status === 'critical') return 'var(--danger)';
+    if (status === 'warning') return 'var(--warning)';
+    return 'var(--success)';
+  }
+
+  function badge(text, color) {
+    return `<span style="display:inline-block; padding:0.15rem 0.5rem; border-radius:999px; font-size:0.78rem; font-weight:700; border:1px solid ${color}; color:${color};">${text}</span>`;
+  }
+
+  function fmt(val, digits = 1) {
+    return val === null || val === undefined ? 'N/A' : Number(val).toFixed(digits);
+  }
+
+  async function refreshAll(recordFirst = false) {
+    const freq = freqSelect.value || '1h';
+    if (recordFirst) {
+      await fetch('/api/ops/current?record=true');
+    }
+    const [sumResp, histResp] = await Promise.all([
+      fetch(`/api/ops/summary?horizons=1,6,24&frequency=${encodeURIComponent(freq)}`),
+      fetch('/api/ops/history?limit=120'),
+    ]);
+    const summary = await sumResp.json();
+    const history = await histResp.json();
+
+    // Top KPI cards
+    const healthEl = document.getElementById('ops-health');
+    healthEl.textContent = (summary.status || 'ok').toUpperCase();
+    healthEl.style.color = statusColor(summary.status);
+    document.getElementById('ops-samples').textContent = summary.sample_count ?? 0;
+    document.getElementById('ops-alert-count').textContent = summary.alert_count ?? 0;
+    document.getElementById('ops-updated').textContent = (summary.generated_at_utc || '').replace('T', ' ').slice(0, 19);
+
+    // Alerts
+    const alertsEl = document.getElementById('ops-alerts-list');
+    if (!summary.alerts || summary.alerts.length === 0) {
+      alertsEl.innerHTML = badge('NOMINAL', 'var(--success)') + ' <span style="margin-left:0.5rem;">No threshold exhaustion or residual anomalies detected.</span>';
+    } else {
+      alertsEl.innerHTML = summary.alerts.map(a =>
+        `<div style="padding:0.4rem 0; border-bottom:1px solid var(--border-light);">${badge(a.severity.toUpperCase(), statusColor(a.severity))} <strong style="margin-left:0.4rem;">${a.metric}</strong>: ${a.message}</div>`
+      ).join('');
+    }
+
+    // Table 1: Live Snapshot
+    const snap = summary.current || {};
+    const snapBody = document.getElementById('ops-snapshot-body');
+    snapBody.innerHTML = Object.entries(THRESHOLDS).map(([key, spec]) => {
+      const val = snap[key];
+      let st = 'ok';
+      if (val !== null && val !== undefined) {
+        if (val >= spec.crit) st = 'critical';
+        else if (val >= spec.warn) st = 'warning';
+      }
+      const stLabel = val === null || val === undefined ? 'UNAVAILABLE' : st.toUpperCase();
+      const stColor = val === null || val === undefined ? 'var(--text-secondary)' : statusColor(st);
+      return `
+        <tr style="border-bottom:1px solid var(--border-light);">
+          <td style="padding:0.55rem;"><strong>${spec.label}</strong> <span style="color:var(--text-secondary); font-size:0.8rem;">(${key})</span></td>
+          <td style="padding:0.55rem; text-align:right; font-variant-numeric:tabular-nums;">${fmt(val, key.startsWith('disk_') ? 2 : 1)}</td>
+          <td style="padding:0.55rem; color:var(--text-secondary);">${spec.unit}</td>
+          <td style="padding:0.55rem; text-align:right; color:var(--text-secondary);">${spec.warn} / ${spec.crit}</td>
+          <td style="padding:0.55rem;">${badge(stLabel, stColor)}</td>
+        </tr>`;
+    }).join('');
+
+    // Table 2: Multi-Horizon Forecast Summary
+    const fcBody = document.getElementById('ops-forecast-body');
+    const metricsObj = summary.metrics || {};
+    fcBody.innerHTML = Object.values(metricsObj).map(m => {
+      const byH = {};
+      for (const f of (m.forecasts || [])) byH[f.horizon_hours] = f;
+      const cell = (h) => byH[h]
+        ? `${fmt(byH[h].predicted_value, 1)}${m.unit} <span style="color:var(--text-secondary); font-size:0.78rem;">(≤${fmt(byH[h].upper_bound_95, 1)})</span>`
+        : '<span style="color:var(--text-secondary);">—</span>';
+      const stateBadge = m.status === 'ok'
+        ? badge('ACTIVE', 'var(--success)')
+        : badge('WARMING UP', 'var(--warning)');
+      const note = m.status === 'ok'
+        ? `${m.history_buckets} buckets · ${byH[1] ? byH[1].strategy : ''}`
+        : (m.detail || 'Collecting more samples...');
+      return `
+        <tr style="border-bottom:1px solid var(--border-light);">
+          <td style="padding:0.55rem;"><strong>${m.label}</strong></td>
+          <td style="padding:0.55rem; text-align:right;">${fmt(m.current_value, 1)}${m.unit}</td>
+          <td style="padding:0.55rem;">${stateBadge}</td>
+          <td style="padding:0.55rem; text-align:right;">${cell(1)}</td>
+          <td style="padding:0.55rem; text-align:right;">${cell(6)}</td>
+          <td style="padding:0.55rem; text-align:right;">${cell(24)}</td>
+          <td style="padding:0.55rem; font-size:0.82rem; color:var(--text-secondary);">${note}</td>
+        </tr>`;
+    }).join('');
+
+    // History Chart
+    const samples = history.samples || [];
+    document.getElementById('ops-history-status').textContent =
+      samples.length ? `Showing last ${samples.length} recorded SQLite samples.` : 'No samples recorded yet.';
+    if (historyChart) historyChart.destroy();
+    historyChart = new Chart(document.getElementById('ops-history-chart'), {
+      type: 'line',
+      data: {
+        labels: samples.map(s => (s.timestamp_utc || '').slice(11, 19)),
+        datasets: [
+          { label: 'CPU %', data: samples.map(s => s.cpu_pct), borderColor: '#58a6ff', borderWidth: 2, pointRadius: 1.5 },
+          { label: 'RAM %', data: samples.map(s => s.ram_pct), borderColor: '#3fb950', borderWidth: 2, pointRadius: 1.5 },
+          { label: 'GPU VRAM %', data: samples.map(s => s.gpu_vram_pct), borderColor: '#d29922', borderWidth: 2, pointRadius: 1.5 },
+          { label: 'GPU Temp °C', data: samples.map(s => s.gpu_temp_c), borderColor: '#f85149', borderDash: [4, 3], borderWidth: 1.8, pointRadius: 1.5 },
+        ],
+      },
+      options: {
+        responsive: true,
+        interaction: { mode: 'index', intersect: false },
+        scales: { y: { beginAtZero: true, suggestedMax: 100 } },
+      },
+    });
+  }
+
+  document.getElementById('ops-refresh').addEventListener('click', () => refreshAll(false));
+  document.getElementById('ops-sample-now').addEventListener('click', () => refreshAll(true));
+  freqSelect.addEventListener('change', () => refreshAll(false));
+
+  refreshAll(false);
+  setInterval(() => refreshAll(false), 15000);
+})();
+</script>
+{% endblock %}

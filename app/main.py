@@ -243,6 +243,16 @@ def workbench_page(request: Request):
         context={**base_context(request, user), 'page': 'workbench'},
     )
 
+
+@app.get('/ops', response_class=HTMLResponse)
+def ops_page(request: Request):
+    user = get_current_user(request)
+    return templates.TemplateResponse(
+        request=request,
+        name='ops.html',
+        context={**base_context(request, user), 'page': 'ops'},
+    )
+
 @app.get('/api/coins')
 def api_coins():
     return {'coins': COINS, 'count': len(COINS)}

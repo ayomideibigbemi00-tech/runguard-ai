@@ -152,6 +152,11 @@ def test_ops_api_endpoints_for_tinsel_connect(client, monkeypatch, tmp_path):
     monkeypatch.setattr(ops, 'collect_snapshot', lambda: fake_snapshot)
     monkeypatch.setattr(ops, 'MODELS_DIR', tmp_path)
 
+    # Ops HTML dashboard page renders cleanly
+    ops_page = client.get('/ops')
+    assert ops_page.status_code == 200
+    assert 'Live Host' in ops_page.text
+
     # Empty DB: summary degrades gracefully with insufficient_history status.
     res_empty = client.get('/api/ops/summary?horizons=1,6&metrics=cpu_pct,ram_pct')
     assert res_empty.status_code == 200
