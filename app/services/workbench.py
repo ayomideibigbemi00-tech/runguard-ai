@@ -48,11 +48,43 @@ class NumpyRidgeRegressor:
         return (X_arr @ self.coef_ + self.intercept_).reshape(-1)
 
 
+class _NativeLightGBMRegressor:
+    """Zero-sklearn wrapper around LightGBM's native Dataset/train Booster API."""
+
+    def __init__(self, lgb_mod: Any, *, seed: int = 7, num_boost_round: int = 140) -> None:
+        self._lgb = lgb_mod
+        self._seed = int(seed)
+        self._num_boost_round = int(num_boost_round)
+        self._booster: Any = None
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> _NativeLightGBMRegressor:
+        ds = self._lgb.Dataset(np.asarray(X, dtype=np.float64), label=np.asarray(y, dtype=np.float64).reshape(-1))
+        params = {
+            'objective': 'regression',
+            'metric': 'l1',
+            'learning_rate': 0.05,
+            'num_leaves': 31,
+            'min_data_in_leaf': max(5, min(20, len(X) // 10)),
+            'seed': self._seed,
+            'verbose': -1,
+            'force_col_wise': True,
+        }
+        self._booster = self._lgb.train(params, ds, num_boost_round=self._num_boost_round)
+        return self
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        if self._booster is None:
+            raise RuntimeError('LightGBM booster must be fitted before predict().')
+        return np.asarray(self._booster.predict(np.asarray(X, dtype=np.float64)), dtype=np.float64).reshape(-1)
+
+
 def _create_tree_or_fallback_model(seed: int = 7) -> tuple[Any, str, str]:
-    """Return (model, display_name, backend_id), using LightGBM when installed."""
+    """Return (model, display_name, backend_id), using native LightGBM when installed."""
     try:
         import lightgbm as lgb  # type: ignore[import-not-found]
 
+        if hasattr(lgb, 'Dataset') and hasattr(lgb, 'train'):
+            return _NativeLightGBMRegressor(lgb, seed=seed), 'LightGBM', 'lightgbm'
         model = lgb.LGBMRegressor(
             n_estimators=140,
             learning_rate=0.05,
@@ -62,7 +94,7 @@ def _create_tree_or_fallback_model(seed: int = 7) -> tuple[Any, str, str]:
             verbose=-1,
         )
         return model, 'LightGBM', 'lightgbm'
-    except ImportError:
+    except (ImportError, Exception):  # noqa: BLE001
         return NumpyRidgeRegressor(alpha=15.0), 'RidgeRegression (LightGBM fallback)', 'numpy_ridge_fallback'
 
 
