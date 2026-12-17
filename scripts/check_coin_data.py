@@ -8,8 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from app.services.data import _read_cache, cache_info, load_candles
 from config import COINS
-from app.services.data import cache_info, load_candles, _read_cache
 
 
 def main() -> int:
@@ -34,7 +34,7 @@ def main() -> int:
                     raise RuntimeError('Synthetic data is not accepted by this checker.')
             working.append(coin_id)
             print(f"OK             {coin['name']} ({coin_id}) - {len(df)} rows; cached={'yes' if info.get('exists') else 'no'}")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             missing.append(coin_id)
             print(f"UNAVAILABLE    {coin['name']} ({coin_id}) - {exc}")
     print(f"\nAvailable: {len(working)}/{len(COINS)}; unavailable/missing: {len(missing)}")

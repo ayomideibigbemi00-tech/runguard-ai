@@ -1,6 +1,8 @@
 import numpy as np
+
 from app.services.data import _synthetic
 from app.services.features import make_supervised
+
 
 def test_supervised_shapes():
     df = _synthetic('hourly', 200)

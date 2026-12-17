@@ -1,23 +1,76 @@
-from pathlib import Path
-from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, HTTPException, Form, Depends, Response, status
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
 import asyncio
 import os
 import re
 import sqlite3
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
 
-from config import COIN_MAP, COINS, HORIZONS, FEATURES, WINDOW_SIZE
-from app.services.predictor import predict
-from app.services.data import load_candles, retry_queue_status, normalize_coin_id, fetch_current_prices
-from app.services.predictions import save_prediction, list_predictions, resolve_due_predictions, prediction_summary
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+)
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
+
+from app.auth import (
+    create_session_token,
+    get_current_user,
+    hash_password,
+    validate_secret_configuration,
+    verify_password,
+)
+from app.db import get_db, init_db
+from app.services.background import prediction_resolver_loop, telemetry_collector_loop
 from app.services.backtest import walk_forward_backtest
-from app.services.background import prediction_resolver_loop
-from app.db import init_db, get_db
-from app.auth import hash_password, verify_password, create_session_token, get_current_user, validate_secret_configuration
+from app.services.data import (
+    fetch_current_prices,
+    load_candles,
+    normalize_coin_id,
+    retry_queue_status,
+)
+from app.services.ops import forecast_ops_metric, get_ops_summary
+from app.services.predictions import (
+    list_predictions,
+    prediction_summary,
+    resolve_due_predictions,
+)
+from app.services.predictor import predict
+from app.services.sources.csv_source import (
+    CsvDataSource,
+    inspect_csv_dataframe,
+    parse_csv_bytes,
+)
+from app.services.sources.telemetry import (
+    TELEMETRY_METRIC_SPECS,
+    validate_telemetry_metric,
+)
+from app.services.telemetry import (
+    collect_snapshot,
+    query_telemetry_samples,
+    record_telemetry_sample,
+    telemetry_sample_count,
+)
+from app.services.workbench import (
+    generate_sample_sales_csv,
+    load_workbench_csv,
+    run_csv_workbench,
+)
+from config import (
+    COIN_MAP,
+    COINS,
+    FEATURES,
+    HORIZONS,
+    TELEMETRY_ENABLED,
+    TELEMETRY_INTERVAL_SECONDS,
+    WINDOW_SIZE,
+)
 
 ROOT = Path(__file__).resolve().parent
 
@@ -26,15 +79,19 @@ ROOT = Path(__file__).resolve().parent
 async def lifespan(_app):
     validate_secret_configuration()
     init_db()
-    resolver_task = asyncio.create_task(prediction_resolver_loop())
+    tasks = [asyncio.create_task(prediction_resolver_loop())]
+    if TELEMETRY_ENABLED:
+        tasks.append(asyncio.create_task(telemetry_collector_loop(TELEMETRY_INTERVAL_SECONDS)))
     try:
         yield
     finally:
-        resolver_task.cancel()
-        try:
-            await resolver_task
-        except asyncio.CancelledError:
-            pass
+        for task in tasks:
+            task.cancel()
+        for task in tasks:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title='Runguard AI', version='3.2.0', lifespan=lifespan)
@@ -167,7 +224,7 @@ def predict_form(request: Request, coin_id: str = Form(...), interval: str = For
             raise ValueError('Invalid candle interval or prediction horizon.')
         result = predict(coin_id, interval, horizon, user_id=user['id'])
         context['prediction'] = {**result.__dict__, 'coin_id': coin_id, 'coin_name': COIN_MAP[coin_id]['name'], 'symbol': COIN_MAP[coin_id]['symbol']}
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         context['prediction_error'] = str(exc)
     return templates.TemplateResponse(request=request, name='prediction.html', context=context)
 
@@ -175,6 +232,16 @@ def predict_form(request: Request, coin_id: str = Form(...), interval: str = For
 def about_page(request: Request):
     user = get_current_user(request)
     return templates.TemplateResponse(request=request, name='about.html', context={**base_context(request, user), 'page': 'about'})
+
+
+@app.get('/workbench', response_class=HTMLResponse)
+def workbench_page(request: Request):
+    user = get_current_user(request)
+    return templates.TemplateResponse(
+        request=request,
+        name='workbench.html',
+        context={**base_context(request, user), 'page': 'workbench'},
+    )
 
 @app.get('/api/coins')
 def api_coins():
@@ -302,6 +369,149 @@ def api_status():
         try:
             df, fallback = load_candles('bitcoin', interval, allow_fallback=False)
             status[interval] = {'rows': len(df), 'source': 'synthetic' if fallback else 'coingecko'}
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             status[interval] = {'error': str(exc)}
     return status
+
+
+# --- RunGuard Ops: Local Edge Telemetry & Tinsel Connect JSON API ---
+
+
+@app.get('/api/ops/metrics')
+def api_ops_metrics():
+    return {
+        'metrics': [
+            {'metric': key, **spec}
+            for key, spec in TELEMETRY_METRIC_SPECS.items()
+        ],
+        'sample_count': telemetry_sample_count(),
+        'telemetry_enabled': TELEMETRY_ENABLED,
+        'interval_seconds': TELEMETRY_INTERVAL_SECONDS,
+    }
+
+
+@app.get('/api/ops/current')
+def api_ops_current(record: bool = False):
+    try:
+        snapshot = record_telemetry_sample() if record else collect_snapshot()
+        return {'snapshot': snapshot, 'recorded': bool(record)}
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get('/api/ops/history')
+def api_ops_history(metric: str | None = None, limit: int = 200, since_utc: str | None = None):
+    if metric is not None:
+        try:
+            metric = validate_telemetry_metric(metric)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    df = query_telemetry_samples(limit=limit, since_utc=since_utc)
+    if df.empty:
+        return {'metric': metric, 'count': 0, 'samples': []}
+    work = df.copy()
+    work['timestamp_utc'] = work['timestamp'].dt.strftime('%Y-%m-%dT%H:%M:%SZ')
+    cols = ['timestamp_utc', metric] if metric else ['timestamp_utc', *TELEMETRY_METRIC_SPECS]
+    cols = [c for c in cols if c in work.columns]
+    records = work[cols].where(work[cols].notna(), None).to_dict(orient='records')
+    return {'metric': metric, 'count': len(records), 'samples': records}
+
+
+@app.get('/api/ops/forecast')
+def api_ops_forecast(metric: str = 'ram_pct', horizons: str = '1,6,12,24', frequency: str = '1h'):
+    try:
+        return forecast_ops_metric(metric, horizons=horizons, frequency=frequency)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get('/api/ops/summary')
+def api_ops_summary(horizons: str = '1,6,24', metrics: str | None = None, frequency: str = '1h'):
+    """Unified local-tool JSON endpoint for Tinsel Connect and Ops monitoring."""
+    try:
+        metric_list = [m.strip() for m in metrics.split(',') if m.strip()] if metrics else None
+        return get_ops_summary(metrics=metric_list, horizons=horizons, frequency=frequency)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+# --- RunGuard Workbench: Custom CSV Forecasting & Backtesting API ---
+
+
+@app.get('/api/workbench/sample-csv')
+def api_workbench_sample_csv():
+    return PlainTextResponse(
+        content=generate_sample_sales_csv(days=240),
+        media_type='text/csv',
+        headers={'Content-Disposition': 'attachment; filename="sample_retail_sales.csv"'},
+    )
+
+
+@app.post('/api/workbench/inspect')
+async def api_workbench_inspect(file: Annotated[UploadFile, File(...)]):
+    try:
+        raw = await file.read()
+        df = parse_csv_bytes(raw)
+        schema = inspect_csv_dataframe(df)
+        return {'filename': file.filename or 'uploaded.csv', **schema}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post('/api/workbench/run')
+async def api_workbench_run(
+    file: Annotated[UploadFile, File(...)],
+    timestamp_col: str | None = Form(default=None),
+    target_col: str | None = Form(default=None),
+    covariate_cols: str | None = Form(default=None),
+    horizon: int = Form(default=1),
+    forecast_steps: int = Form(default=14),
+    target_mode: str = Form(default='delta'),
+    gap_policy: str = Form(default='flag'),
+    seasonal_period: int | None = Form(default=None),
+    test_fraction: float = Form(default=0.15),
+):
+    try:
+        raw = await file.read()
+        cov_list = (
+            [c.strip() for c in covariate_cols.split(',') if c.strip()]
+            if covariate_cols is not None and covariate_cols.strip()
+            else None
+        )
+        source = CsvDataSource.from_bytes(
+            raw,
+            dataset_name=file.filename or 'uploaded.csv',
+            timestamp_col=timestamp_col or None,
+            target_col=target_col or None,
+            covariate_cols=cov_list,
+            target_mode=target_mode,  # type: ignore[arg-type]
+            gap_policy=gap_policy,  # type: ignore[arg-type]
+        )
+        frame = source.load_series()
+        return run_csv_workbench(
+            frame,
+            horizon=horizon,
+            forecast_steps=forecast_steps,
+            seasonal_period=seasonal_period,
+            test_fraction=test_fraction,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get('/api/workbench/runs/{run_id}/forecast.csv')
+def api_workbench_download_csv(run_id: str):
+    csv_text = load_workbench_csv(run_id)
+    if csv_text is None:
+        raise HTTPException(status_code=404, detail='Forecast CSV not found for this run.')
+    return PlainTextResponse(
+        content=csv_text,
+        media_type='text/csv',
+        headers={'Content-Disposition': f'attachment; filename="runguard_forecast_{run_id}.csv"'},
+    )

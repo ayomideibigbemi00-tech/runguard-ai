@@ -19,6 +19,7 @@
       <a class="{% if page == 'home' %}active{% endif %}" href="/">Home</a>
       <a class="{% if page == 'market' %}active{% endif %}" href="/market">Market</a>
       <a class="{% if page == 'charts' %}active{% endif %}" href="/charts">Charts</a>
+      <a class="{% if page == 'workbench' %}active{% endif %}" href="/workbench">CSV Workbench</a>
       {% if user %}
       <a class="{% if page == 'predict' %}active{% endif %}" href="/predict">Predict</a>
       <a class="{% if page == 'history' %}active{% endif %}" href="/history">History</a>
@@ -46,7 +47,7 @@
   </nav>
 </header>
 <main>{% block content %}{% endblock %}</main>
-<footer class="footer">Runguard AI · NumPy neural network · Multi-horizon crypto forecasting</footer>
+<footer class="footer">RunGuard · Pure-NumPy ML · Leakage-Free Backtesting · Edge AIOps &amp; CSV Workbench</footer>
 <script src="/static/js/app.js" defer></script>
 </body>
 </html>

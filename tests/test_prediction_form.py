@@ -1,5 +1,5 @@
 def test_prediction_form_renders_result_for_authenticated_user(client, monkeypatch):
-    import app.main as main
+    from app import main
     from app.services.predictor import PredictionResult
 
     client.post('/signup', data={'username': 'form_test', 'password': 'valid-password-123'}, follow_redirects=False)

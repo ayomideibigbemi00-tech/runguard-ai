@@ -27,6 +27,7 @@ def test_xrp_uses_coin_gecko_ripple_id():
 
 def test_xrp_fetch_uses_ripple_api_path(monkeypatch):
     import json as _json
+
     from app.services import data
 
     class Response:

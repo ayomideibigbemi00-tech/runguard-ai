@@ -1,5 +1,7 @@
 import numpy as np
+
 from app.model.network import DenseNetwork
+
 
 def test_network_learns_simple_relationship():
     rng = np.random.default_rng(7)

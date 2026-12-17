@@ -4,9 +4,8 @@ import csv
 import json
 import threading
 import uuid
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Iterable
+from datetime import UTC, datetime
+from typing import Any
 
 from config import CACHE_DIR, COIN_MAP
 
@@ -27,11 +26,11 @@ _LIVE_PRICE_LOCK = threading.Lock()
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    return dt.astimezone(UTC).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
 
 
 def _write_csv_header_if_needed(handle) -> csv.DictWriter:
@@ -109,7 +108,7 @@ def find_nearest_observation(
     after_target_only: bool = False,
 ) -> tuple[float, str] | None:
     """Return the nearest locally recorded live observation to target_time."""
-    target = target_time.astimezone(timezone.utc)
+    target = target_time.astimezone(UTC)
     with _LIVE_PRICE_LOCK:
         records = _read_records()
     candidates = [record for record in records if record.get('coin_id') == coin_id]
@@ -120,7 +119,7 @@ def find_nearest_observation(
     best_distance = None
     for record in candidates:
         try:
-            observed = datetime.fromisoformat(str(record['observed_at_utc']).replace('Z', '+00:00'))
+            observed = datetime.fromisoformat(str(record['observed_at_utc']))
             if after_target_only and observed < target:
                 continue
             distance = abs((observed - target).total_seconds())

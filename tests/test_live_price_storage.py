@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def test_live_price_snapshot_is_persisted(monkeypatch, tmp_path):
@@ -8,7 +8,7 @@ def test_live_price_snapshot_is_persisted(monkeypatch, tmp_path):
     monkeypatch.setattr(svc, 'LIVE_PRICES_PATH', tmp_path / 'live_prices.jsonl')
     monkeypatch.setattr(svc, 'LIVE_PRICES_CSV_PATH', tmp_path / 'live_price_history.csv')
 
-    observed = datetime(2026, 8, 21, 11, 0, tzinfo=timezone.utc)
+    observed = datetime(2026, 8, 21, 11, 0, tzinfo=UTC)
     rows = svc.record_price_snapshot({
         'bitcoin': {'price': 77891.66, 'last_updated_at': 1787300000},
         'ripple': {'price': 1.30, 'last_updated_at': 1787300000},
@@ -24,8 +24,9 @@ def test_live_price_snapshot_is_persisted(monkeypatch, tmp_path):
 def test_fetch_current_prices_persists_the_batched_live_snapshot(monkeypatch, tmp_path):
     import io
     import json
-    import app.services.data as data
+
     import app.services.live_prices as live
+    from app.services import data
 
     monkeypatch.setattr(live, 'LIVE_PRICES_DIR', tmp_path)
     monkeypatch.setattr(live, 'LIVE_PRICES_PATH', tmp_path / 'live_prices.jsonl')

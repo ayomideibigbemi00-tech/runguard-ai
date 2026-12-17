@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import timezone
 import json
 import os
-import random
 import threading
 import time
 from collections import deque
+from datetime import UTC
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -16,6 +15,7 @@ from urllib.request import Request, urlopen
 import numpy as np
 import pandas as pd
 
+from app.services.live_prices import record_price_snapshot
 from config import (
     CACHE_DIR,
     CACHE_EXPIRY_HOURS,
@@ -25,7 +25,6 @@ from config import (
     REQUEST_TIMEOUT_SECONDS,
     VS_CURRENCY,
 )
-from app.services.live_prices import record_price_snapshot
 
 _LIVE_PRICE_CACHE = {}
 _LIVE_PRICE_CACHE_LOCK = threading.Lock()
@@ -278,7 +277,7 @@ def _write_cache(coin_id: str, interval: str, df: pd.DataFrame) -> None:
         'source': 'CoinGecko market data',
         'cached_at_utc': pd.Timestamp.now(tz='UTC').isoformat(),
         'last_timestamp': str(df['timestamp'].iloc[-1]),
-        'rows': int(len(df)),
+        'rows': len(df),
     })
 
 
@@ -381,7 +380,7 @@ def ingest_jobs(
     while pending and passed < max_passes:
         passed += 1
         progress = False
-        for coin_id, interval in list(sorted(pending)):
+        for coin_id, interval in sorted(pending):
             q = next((item for item in get_retry_queue() if _queue_key(item['coin_id'], item['interval']) == _queue_key(coin_id, interval)), None)
             if q and time.time() < float(q.get('not_before', 0)):
                 continue
@@ -393,7 +392,7 @@ def ingest_jobs(
                 remove_retry(coin_id, interval)
                 pending.remove((coin_id, interval))
                 progress = True
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 failures.append({'coin_id': coin_id, 'interval': interval, 'error': str(exc)})
 
         if pending and not progress:
@@ -465,7 +464,7 @@ def fetch_current_prices() -> dict[str, dict]:
             'name': by_id[coin_id]['name'],
             'price': float(values[VS_CURRENCY]),
             'last_updated_at': values.get('last_updated_at'),
-            'observed_at_utc': observed_at.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'),
+            'observed_at_utc': observed_at.astimezone(UTC).isoformat().replace('+00:00', 'Z'),
             'price_change_percentage_24h': values.get('usd_24h_change', 0.0),
         }
 

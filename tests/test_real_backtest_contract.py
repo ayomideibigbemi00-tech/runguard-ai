@@ -1,12 +1,10 @@
-from pathlib import Path
 
 from app.services import backtest
-from app.services.data import load_candles
 
 
 def test_real_backtest_contract_rejects_synthetic(monkeypatch):
-    import pandas as pd
     import numpy as np
+    import pandas as pd
 
     fake = pd.DataFrame({
         'timestamp': pd.date_range('2026-01-01', periods=200, freq='h', tz='UTC'),

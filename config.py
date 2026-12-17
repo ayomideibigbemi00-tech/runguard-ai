@@ -1,6 +1,7 @@
 """Application configuration and supported CoinGecko assets."""
-from pathlib import Path
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
@@ -15,6 +16,8 @@ COINGECKO_BASE_URL = os.getenv('COINGECKO_BASE_URL', 'https://api.coingecko.com/
 COINGECKO_API_KEY = os.getenv('COINGECKO_API_KEY', '').strip()
 CACHE_EXPIRY_HOURS = max(0.01, float(os.getenv('CACHE_EXPIRY_HOURS', '24')))
 REQUEST_TIMEOUT_SECONDS = max(1.0, float(os.getenv('REQUEST_TIMEOUT_SECONDS', '20')))
+TELEMETRY_ENABLED = os.getenv('TELEMETRY_ENABLED', 'true').strip().lower() in {'1', 'true', 'yes', 'on'}
+TELEMETRY_INTERVAL_SECONDS = max(5.0, float(os.getenv('TELEMETRY_INTERVAL_SECONDS', '60')))
 
 WINDOW_SIZE = 30
 TRAIN_RATIO = 0.70

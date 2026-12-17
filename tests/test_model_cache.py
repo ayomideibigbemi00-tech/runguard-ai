@@ -2,8 +2,8 @@ import numpy as np
 
 
 def test_model_cache_round_trips_weights_and_scalers(tmp_path, monkeypatch):
-    import app.services.predictor as predictor
     from app.model.network import NeuralNetwork
+    from app.services import predictor
 
     monkeypatch.setattr(predictor, 'MODELS_DIR', tmp_path)
     model = NeuralNetwork(input_size=12, hidden_size=64, seed=12)

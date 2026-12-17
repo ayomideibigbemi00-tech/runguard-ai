@@ -1,12 +1,12 @@
-import pytest
 import numpy as np
-from app.services.backtest import _metrics, _baseline_predictions
+
+from app.services.backtest import _baseline_predictions, _metrics
 
 
 def test_metrics_are_percentage_errors():
     actual = np.array([0.01, -0.02, 0.03])
     pred = np.array([0.02, -0.01, 0.01])
-    mae, rmse, mape, direction = _metrics(actual, pred)
+    mae, rmse, _mape, direction = _metrics(actual, pred)
     assert round(mae, 6) == round(np.mean(np.abs(pred-actual))*100, 6)
     assert rmse > 0
     assert 0 <= direction <= 100

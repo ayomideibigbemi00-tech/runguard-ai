@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from dotenv import load_dotenv
 from pathlib import Path
+
+from dotenv import load_dotenv
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 load_dotenv(PROJECT_DIR / ".env", override=False)
@@ -100,6 +101,20 @@ def init_db() -> None:
         conn.execute("UPDATE predictions SET created_at_utc = CURRENT_TIMESTAMP WHERE created_at_utc IS NULL")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_predictions_user_created ON predictions(user_id, created_at_utc DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_predictions_status_target ON predictions(status, target_time_utc)")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS telemetry_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp_utc TEXT NOT NULL,
+                cpu_pct REAL NOT NULL,
+                ram_pct REAL NOT NULL,
+                gpu_vram_pct REAL,
+                gpu_temp_c REAL,
+                gpu_util_pct REAL,
+                disk_read_mb_s REAL NOT NULL DEFAULT 0.0,
+                disk_write_mb_s REAL NOT NULL DEFAULT 0.0
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_telemetry_timestamp ON telemetry_samples(timestamp_utc)")
         conn.commit()
     finally:
         conn.close()

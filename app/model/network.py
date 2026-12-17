@@ -1,6 +1,8 @@
 """NumPy-only feed-forward regressor with He initialization and Adam optimization."""
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 
 
@@ -19,7 +21,7 @@ class DenseNetwork:
         self.rng = np.random.default_rng(seed)
         sizes = (self.input_size, *self.hidden_sizes, 1)
         self.weights = [self.rng.normal(0.0, np.sqrt(2.0 / fan_in), (fan_in, fan_out))
-                        for fan_in, fan_out in zip(sizes[:-1], sizes[1:])]
+                        for fan_in, fan_out in itertools.pairwise(sizes)]
         self.biases = [np.zeros((1, fan_out), dtype=np.float64) for fan_out in sizes[1:]]
         self._adam_m_w = [np.zeros_like(w) for w in self.weights]
         self._adam_v_w = [np.zeros_like(w) for w in self.weights]

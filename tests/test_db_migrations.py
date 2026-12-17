@@ -2,7 +2,7 @@ import sqlite3
 
 
 def test_database_migrates_older_prediction_schema(tmp_path, monkeypatch):
-    import app.db as db
+    from app import db
     path = tmp_path / 'legacy.db'
     conn = sqlite3.connect(path)
     conn.execute('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL)')

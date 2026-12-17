@@ -3,8 +3,8 @@ import pandas as pd
 
 
 def test_prediction_anchors_to_live_price_and_persists_user_prediction(monkeypatch, client):
-    import app.services.predictor as predictor
     from app.db import get_db
+    from app.services import predictor
 
     client.post('/signup', data={'username': 'anchor_test', 'password': 'valid-password-123'}, follow_redirects=False)
     conn = get_db()

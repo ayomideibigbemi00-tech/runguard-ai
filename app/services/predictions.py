@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from app.db import get_db
 
@@ -28,8 +27,8 @@ def save_prediction(user_id, coin_id, interval, horizon, predicted_price, curren
         conn.close()
 
 
-def list_predictions(user_id: int, limit: int = 100, status: Optional[str] = None,
-                     coin_id: Optional[str] = None) -> list[dict]:
+def list_predictions(user_id: int, limit: int = 100, status: str | None = None,
+                     coin_id: str | None = None) -> list[dict]:
     limit = max(1, min(int(limit), 500))
     conn = get_db()
     try:
@@ -77,19 +76,19 @@ def _actual_at_target(coin_id: str, interval: str, target_dt: datetime):
     except (OSError, ValueError, TypeError):
         pass
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     elapsed = (now - target_dt).total_seconds()
     if 0 <= elapsed <= 10 * 60:
         try:
             from app.services.data import fetch_current_prices
             live_price = fetch_current_prices().get(coin_id)
             if live_price and live_price.get('price') is not None:
-                observed_at = datetime.fromisoformat(str(live_price['observed_at_utc']).replace('Z', '+00:00'))
+                observed_at = datetime.fromisoformat(str(live_price['observed_at_utc']))
                 if observed_at.tzinfo is None:
-                    observed_at = observed_at.replace(tzinfo=timezone.utc)
+                    observed_at = observed_at.replace(tzinfo=UTC)
                 if target_dt <= observed_at and (observed_at - target_dt).total_seconds() <= 10 * 60:
                     return float(live_price['price']), observed_at.isoformat().replace('+00:00', 'Z')
-        except Exception:
+        except (OSError, ValueError, KeyError, RuntimeError):
             pass
 
     try:
@@ -105,7 +104,7 @@ def _actual_at_target(coin_id: str, interval: str, target_dt: datetime):
                 idx = distances.idxmin()
                 if distances.loc[idx].total_seconds() <= max_distance:
                     return float(df.loc[idx, 'close']), timestamps.loc[idx].isoformat().replace('+00:00', 'Z')
-    except Exception:
+    except (OSError, ValueError, KeyError, RuntimeError):
         pass
     # Last resort: use a nearby post-target observation, but preserve its exact
     # timestamp so evaluation remains auditable rather than pretending it is exact.
@@ -115,7 +114,7 @@ def _actual_at_target(coin_id: str, interval: str, target_dt: datetime):
 
 
 def resolve_due_predictions(user_id: int | None = None) -> list[dict]:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     conn = get_db()
     try:
         if user_id is None:
@@ -128,9 +127,9 @@ def resolve_due_predictions(user_id: int | None = None) -> list[dict]:
             if not target_time:
                 continue
             try:
-                target_dt = datetime.fromisoformat(str(target_time).replace('Z', '+00:00'))
+                target_dt = datetime.fromisoformat(str(target_time))
                 if target_dt.tzinfo is None:
-                    target_dt = target_dt.replace(tzinfo=timezone.utc)
+                    target_dt = target_dt.replace(tzinfo=UTC)
             except (TypeError, ValueError):
                 continue
             if now < target_dt:

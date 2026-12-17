@@ -1,113 +1,125 @@
-# RunGuard AI
+# RunGuard
 
-**Multi-Horizon Cryptocurrency Forecasting with a NumPy Neural Network**
+**Local-First Time-Series Forecasting, Leakage-Free Backtesting & Edge AIOps Engine**
 
-RunGuard AI is a website-first cryptocurrency forecasting project built with FastAPI and a neural network implemented directly in NumPy. It uses CoinGecko market data, shows current prices, supports hourly and daily forecast horizons, and stores prediction outcomes for later evaluation.
+RunGuard is a local-first time-series forecasting and anomaly detection platform built on **FastAPI**, **SQLite**, and a **hand-coded pure-NumPy neural network** (`DenseNetwork`). A single pluggable `DataSource` architecture powers three real-world forecasting workflows with zero duplicated modeling code:
 
-> **Research/educational software, not financial advice.** Crypto prices are noisy and can move sharply. A low historical error does not guarantee future performance. Never treat a forecast as a promise or invest money you cannot afford to lose.
+1. **RunGuard Ops (Edge AIOps & GPU Telemetry)** — Zero-API-key local telemetry (`psutil` + `nvidia-smi`) persisted to SQLite, with 1h–24h resource forecasting, upcoming RAM/VRAM exhaustion alerts, residual anomaly detection, and a local JSON API ready for agent tools like **Tinsel Connect**.
+2. **Custom CSV Forecasting & Backtesting Workbench** — Upload any timestamped business dataset (sales, energy load, web traffic, KPIs) to run automated leakage-free chronological backtesting comparing **Naive Persistence**, **Seasonal Naive**, **NumPy `DenseNetwork`**, and **LightGBM** (with an automatic pure-NumPy **Ridge Regression** fallback), inspect interactive Chart.js plots, and export multi-step forecasts as CSV.
+3. **Market Forecasting (CoinGecko Adapter)** — Multi-horizon hourly/daily forecasting over 50 crypto assets with live-price anchoring, rate-limit retry queues, and target-time outcome resolution. *(Educational/research use only, not financial advice.)*
 
-## Features
+---
 
-- 50 CoinGecko assets, selected by CoinGecko API ID.
-- Hourly horizons from 1 hour up to 30 days, plus daily horizons from 1 to 30 days.
-- Live market-price anchoring: forecasted returns are applied to the current price fetched for that request.
-- NumPy-only MLP with two ReLU hidden layers, He initialization, mini-batch Adam, gradient clipping, L2 regularization, and early stopping.
-- A recent-return baseline is evaluated alongside the MLP. Strategy selection uses validation data, not the final test window.
-- Chronological train/validation/test windows with horizon-sized purge gaps to reduce label leakage.
-- Account registration/login, signed sessions, SQLite prediction history, and target-time outcome resolution.
-- Four visual themes, responsive templates, charts, market pages, and history view.
-- CoinGecko request throttling and a persistent retry queue for rate-limited ingestion.
-- No synthetic-price fallback is used for forecasts, chart endpoints, ingestion audits, or reported evaluation. If CoinGecko is unavailable, the app uses cached **real** candles when available or shows an error.
+## Core Architecture
 
-## Requirements
+```text
+                ┌─────────────────────────┐
+                │   Pluggable DataSource  │
+                │  (TimeSeriesFrame +     │
+                │   Explicit Gap Policy)  │
+                └───────────┬─────────────┘
+        ┌───────────────────┼───────────────────┐
+        ▼                   ▼                   ▼
+ TelemetryDataSource   CsvDataSource     CoinGeckoDataSource
+ (psutil + nvidia-smi) (Business CSVs)   (50 Crypto Assets)
+        └───────────────────┼───────────────────┘
+                            ▼
+         app/services/features.py + app/services/engine.py
+         • Zero-safe target modes (delta / level / pct_return)
+         • Horizon-purged chronological train / val / test splits
+         • Train-only scaling & validation-only strategy selection
+         • Leakage-free validation residual stats (mean / std / p95)
+         • Safe NumPy .npz weight caching (allow_pickle=False)
+                            ▼
+                app/model/network.py (DenseNetwork)
+         • Pure-NumPy 2-layer ReLU MLP, He init, Adam, L2,
+           global gradient clipping & early stopping
+```
 
-- Python 3.11 recommended.
-- A CoinGecko API key is optional. Without one, the public API's lower rate limits apply.
-- Network access is needed to fetch current prices and refresh market data. Cached real candles can be used when refresh requests fail.
+### Why Leakage-Free Backtesting Matters
+- **Horizon-sized purge gaps**: training samples whose `t + horizon` label reaches into the validation or test window are purged before fitting.
+- **Train-only scaling**: feature and target scalers are fitted strictly on the training split.
+- **Validation-only model selection & residual stats**: winning model choice and anomaly residual distributions (`val_residual_mean`, `val_residual_std`, `val_residual_p95`) are computed strictly on the validation window—never on held-out test data.
+- **Explicit timestamp gap handling**: `TimeSeriesFrame` supports `ignore`, `flag` (exposes `gap_steps` for skipped weekends/business days), `ffill`, and `interpolate` (regularizes hourly cadence across laptop sleep pauses).
 
-## Run locally on Windows
+---
 
-1. Extract this ZIP to a normal folder, for example `C:\Users\YourUser\Documents\runguard_work`.
-2. Copy `.env.example` to `.env`. Leave `COINGECKO_API_KEY` blank if you do not have a key. The app creates a persistent random local session secret automatically when `SECRET_KEY` is blank.
-3. Double-click `run_website.bat`, or run these commands in PowerShell from the project folder:
+## Quick Start (Local)
 
-   ```powershell
-   py -3.11 -m venv .venv
-   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-   .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
-   ```
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+```
 
-4. Open `http://127.0.0.1:8765`.
-5. Create an account before using the prediction page. Passwords must contain at least 8 characters.
+Open `http://127.0.0.1:8765` (or jump straight to `/workbench` for the Custom CSV Workbench).
 
-To run tests locally:
+### Run Tests & Linting
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q
+ruff check .
 ```
 
-The test suite uses an isolated temporary database and does not call the real CoinGecko API as part of normal test collection.
+All tests run against an isolated temporary SQLite database with zero external network calls.
+
+---
+
+## RunGuard Ops (Edge AIOps & Tinsel Connect API)
+
+When the FastAPI app starts (with `TELEMETRY_ENABLED=true`), a background loop samples local CPU %, RAM %, Disk Read/Write MB/s (`psutil`), and NVIDIA GPU VRAM %, temperature, and core utilization (`nvidia-smi`) into SQLite every `TELEMETRY_INTERVAL_SECONDS` (default `60s`). You can also run the standalone collector:
+
+```bash
+python scripts/collect_telemetry.py --interval 60
+```
+
+### Local JSON Tool Endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/ops/summary?horizons=1,6,24` | Unified Tinsel Connect local-tool payload: overall health (`ok \| warning \| critical`), live snapshot, prioritized threshold/residual alerts, and per-metric forecasts. |
+| `GET /api/ops/forecast?metric=ram_pct&horizons=1,6,12,24` | Multi-horizon forecast (`1h`–`24h`) with 95% validation-residual confidence bounds and exhaustion ETA alerts. |
+| `GET /api/ops/current?record=false` | Live host + GPU snapshot (pass `record=true` to persist immediately). |
+| `GET /api/ops/history?metric=ram_pct&limit=200` | Historical SQLite telemetry rows. |
+| `GET /api/ops/metrics` | Supported metrics, thresholds, and stored sample count. |
+
+---
+
+## Custom CSV Forecasting & Backtesting Workbench
+
+Visit **`/workbench`** in the browser (or use the API directly):
+
+- **Auto-schema inspection** (`POST /api/workbench/inspect`): detects timestamp column, numeric target, covariates, and cadence.
+- **4-Model Benchmark** (`POST /api/workbench/run`): runs Naive Persistence, Seasonal Naive, NumPy `DenseNetwork`, and LightGBM (falling back cleanly to pure-NumPy Ridge Regression if `lightgbm` is unavailable) on identical horizon-purged chronological splits.
+- **Interactive Charts & CSV Export** (`GET /api/workbench/runs/{run_id}/forecast.csv`): plots held-out test predictions vs. actuals, plots multi-step future forecasts with widening 95% confidence bands, and provides one-click forecast CSV downloads.
+- Includes a built-in **Load Sample Sales CSV** button (`GET /api/workbench/sample-csv`) for instant demos.
+
+---
 
 ## Configuration
 
 | Variable | Purpose |
 |---|---|
-| `COINGECKO_API_KEY` | Optional CoinGecko Demo/Pro API key. Keep it in environment variables or `.env`, never commit it. |
-| `COINGECKO_BASE_URL` | API base URL, default `https://api.coingecko.com/api/v3`. |
-| `COINGECKO_VS_CURRENCY` | Quote currency, default `usd`. |
-| `CACHE_EXPIRY_HOURS` | Cache freshness window, default 24 hours. |
-| `REQUEST_TIMEOUT_SECONDS` | HTTP request timeout. |
-| `COINGECKO_REQUESTS_PER_MINUTE` | Local request limit, default 30; use a lower value to be conservative. |
-| `DATA_DIR` | Directory for SQLite database, market caches, retry state, live-price snapshots, and model/backtest artifacts. |
-| `SECRET_KEY` | Stable signing secret for sessions. Set a strong random value in hosting. |
-| `DATABASE_PATH` | Optional explicit SQLite file path; otherwise `DATA_DIR/app.db`. |
+| `DATA_DIR` | Directory for SQLite database, caches, `.npz` models, and workbench CSV exports. |
+| `DATABASE_PATH` | Optional explicit SQLite path (default `DATA_DIR/app.db`). |
+| `SECRET_KEY` | Session signing secret (auto-generated locally if blank; required in Railway hosting). |
+| `TELEMETRY_ENABLED` | Enable/disable background local telemetry collection (default `true`). |
+| `TELEMETRY_INTERVAL_SECONDS` | Local telemetry sampling interval in seconds (default `60`). |
+| `COINGECKO_API_KEY` | Optional CoinGecko Demo/Pro API key for crypto endpoints. |
+| `COINGECKO_REQUESTS_PER_MINUTE` | Local CoinGecko throttle limit (default `30`). |
 
-Generate a production session secret with:
+---
 
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"
-```
+## Project Layout
 
-## Deployment notes
-
-- The included `Dockerfile` works with a platform that supports Docker deployments. Railway configuration is also included.
-- Configure `SECRET_KEY` in the hosting service's environment. The app intentionally refuses to start on Railway if this is missing.
-- Attach a **persistent volume** and set `DATA_DIR` to its mount path. Without persistent storage, SQLite accounts, prediction history, cached data, and snapshots may disappear during redeploys.
-- Never commit `.env`, `.session_secret`, API keys, a local database, `.git`, or a virtual environment. Rotate any API key that was previously included in a shared archive.
-- On hosted environments, use HTTPS. Session cookies are HTTP-only and `SameSite=Lax`; they are marked `Secure` when HTTPS/Railway is detected.
-
-## Model and evaluation
-
-The MLP receives a flattened 30-candle window containing 12 engineered features per candle (360 inputs total): OHLCV, short returns, moving averages, rolling volatility, and candle range. Input and target scalers are fitted on the training window only. Trained weights and scalers are cached as safe NumPy `.npz` files keyed to the data fingerprint and forecast horizon, so repeat predictions reuse the model until the source data changes. The model predicts a future percentage return; that return is converted to a price using the latest live price, not an old candle close.
-
-The validation window chooses between the MLP and a recent-return baseline. A separate chronological test window reports out-of-sample results. Horizon-sized gaps between splits prevent training targets near a boundary from reaching into the next window. The `/api/backtest` endpoint reports the MLP and baseline metrics side by side.
-
-This is a chronological holdout evaluation, **not** a full rolling-refit trading simulation. Do not describe it as a profitable trading strategy or a guaranteed predictor.
-
-## Main folders
-
-- `app/main.py` – FastAPI routes and page handlers.
-- `app/auth.py` – password hashing and signed sessions.
-- `app/db.py` – SQLite database path and schema migrations.
-- `app/model/network.py` – NumPy neural network implementation.
-- `app/services/predictor.py` – feature preparation, leakage-aware split, model selection, live-price anchoring.
-- `app/services/data.py` – CoinGecko API client, real-data cache, throttling, retry queue.
-- `app/services/live_prices.py` – timestamped live-price snapshots.
-- `app/services/predictions.py` – prediction history and target-time resolution.
-- `app/services/backtest.py` – held-out model/baseline evaluation.
-- `app/templates/`, `app/static/` – web interface.
-- `tests/` – automated checks.
-- `scripts/` – ingestion, backtesting, and optional coin-cache checks.
-
-## Data ingestion and evaluation scripts
-
-To ingest historical candles for all configured coins and intervals, run `run_data_ingest.bat` on Windows. This may consume many CoinGecko requests. Rate-limited jobs are persisted for later retry.
-
-To run the full historical evaluation, use `run_full_backtest.bat` or:
-
-```bash
-python scripts/run_full_backtest.py --coins bitcoin ethereum --intervals hourly daily
-```
-
-A full 50-coin run can take a long time and may be limited by CoinGecko quotas. Start with a small subset first.
+- `app/model/network.py` — Pure-NumPy `DenseNetwork` (MLP with He init, Adam, L2, gradient clipping, early stopping).
+- `app/services/sources/` — Pluggable `DataSource` protocol & adapters (`base.py`, `telemetry.py`, `csv_source.py`, `coingecko.py`).
+- `app/services/features.py` — Unified lag, rolling, and cyclical feature engineering & sliding-window builder.
+- `app/services/engine.py` — Domain-agnostic training, horizon purging, validation-only selection, residual stats, and safe `.npz` caching.
+- `app/services/telemetry.py` & `app/services/ops.py` — Local `psutil`/`nvidia-smi` SQLite collector, 1h–24h Ops forecasting, and exhaustion/residual alerting.
+- `app/services/workbench.py` — Custom CSV 4-model benchmark (Naive, Seasonal Naive, NumPy MLP, LightGBM/Ridge) and CSV export.
+- `app/services/predictor.py` & `app/services/backtest.py` — Backward-compatible crypto facades.
+- `app/main.py` & `app/templates/` — FastAPI routes, Ops JSON API, and interactive UI (`/workbench`, `/charts`, `/predict`, `/history`).
+- `scripts/collect_telemetry.py` — Standalone headless local telemetry collector.
+- `tests/` — Automated test suite covering the NumPy MLP, generic engine, gap policies, Ops telemetry/alerts, CSV workbench, and legacy crypto contracts.

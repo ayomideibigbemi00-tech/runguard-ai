@@ -1,9 +1,14 @@
+"""Crypto backtest facade delegating to the domain-agnostic RunGuard engine."""
 from __future__ import annotations
 
 import numpy as np
 
 from app.services.data import load_candles
+from app.services.engine import backtest_frame, backtest_series
 from app.services.predictor import _train_model
+from app.services.sources.coingecko import CoinGeckoDataSource
+
+__all__ = ['_baseline_predictions', '_metrics', 'backtest_frame', 'backtest_series', 'walk_forward_backtest']
 
 
 def _metrics(actual, predicted):
@@ -11,7 +16,7 @@ def _metrics(actual, predicted):
     actual = np.asarray(actual, dtype=float).reshape(-1)
     predicted = np.asarray(predicted, dtype=float).reshape(-1)
     if actual.shape != predicted.shape or actual.size == 0:
-        raise ValueError("actual and predicted must be non-empty arrays with equal shape")
+        raise ValueError('actual and predicted must be non-empty arrays with equal shape')
     error = predicted - actual
     mae = float(np.mean(np.abs(error)) * 100.0)
     rmse = float(np.sqrt(np.mean(error ** 2)) * 100.0)
@@ -24,7 +29,7 @@ def _metrics(actual, predicted):
 def _baseline_predictions(y_train, n_test: int, lookback: int = 2):
     values = np.asarray(y_train, dtype=float).reshape(-1)
     if values.size == 0 or n_test < 0 or lookback < 1:
-        raise ValueError("Training values must be non-empty and test length/lookback valid")
+        raise ValueError('Training values must be non-empty and test length/lookback valid')
     return np.full(int(n_test), float(np.mean(values[-int(lookback):])), dtype=float)
 
 
@@ -36,13 +41,12 @@ def walk_forward_backtest(
     require_real_data: bool = True,
 ) -> dict:
     """Evaluate the MLP and recent-return baseline on a chronological holdout."""
-    df, is_synthetic = load_candles(coin_id, interval, allow_fallback=not require_real_data)
-    if df is None or df.empty:
-        raise ValueError("No historical data available for backtesting")
-    if require_real_data and is_synthetic:
-        raise RuntimeError("Refusing synthetic backtest: only real CoinGecko candles are acceptable for evaluation.")
+    source = CoinGeckoDataSource(candle_loader=load_candles)
+    frame = source.load_series(coin_id, interval=interval, allow_fallback=not require_real_data)
+    if require_real_data and frame.is_synthetic:
+        raise RuntimeError('Refusing synthetic backtest: only real CoinGecko candles are acceptable for evaluation.')
 
-    result = _train_model(df, horizon, test_fraction=test_fraction)
+    result = _train_model(frame.df, horizon, test_fraction=test_fraction)
     actual = result['test_actual_returns']
     model_pred = result['test_model_returns']
     baseline_pred = result['test_baseline_returns']
@@ -75,12 +79,17 @@ def walk_forward_backtest(
             'test_price_mae_pct': result['test_mae_pct'],
             'baseline_test_price_mae_pct': result['baseline_test_mae_pct'],
         },
+        'validation_residuals': {
+            'mean': result['val_residual_mean'],
+            'std': result['val_residual_std'],
+            'p95': result['val_residual_p95'],
+        },
         'interpretation': (
             'The neural network outperformed the baseline on the validation window.'
             if result['strategy'] == 'NeuralNetwork'
             else 'The recent-return baseline performed better on validation, so the app selected it instead of forcing a weaker neural-network forecast.'
         ),
-        'data_source': 'synthetic test data' if is_synthetic else 'CoinGecko historical candles',
-        'synthetic_data_used': bool(is_synthetic),
+        'data_source': frame.source_name,
+        'synthetic_data_used': bool(frame.is_synthetic),
         'evaluation_method': 'chronological holdout with horizon purging; validation-only strategy selection',
     }

@@ -1,0 +1,273 @@
+{% extends 'base.html' %}
+{% block title %}RunGuard · Custom CSV Forecasting &amp; Backtesting Workbench{% endblock %}
+{% block content %}
+<section class="page" style="max-width: 1120px; margin: 0 auto; padding: 2rem 1.25rem;">
+  <p class="eyebrow">Custom Time-Series Workbench</p>
+  <h1>CSV Forecasting &amp; Leakage-Free Backtesting</h1>
+  <p class="lead">
+    Upload any timestamped CSV (sales, energy load, web traffic, KPIs) to benchmark
+    <strong>Naive Persistence</strong>, <strong>Seasonal Naive</strong>,
+    <strong>NumPy DenseNetwork</strong>, and <strong>LightGBM</strong> on horizon-purged chronological splits
+    and export multi-step forecasts as CSV.
+  </p>
+
+  <div style="display:grid; gap:1.25rem; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); margin-top:1.5rem;">
+    <form id="wb-form" style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1.25rem; display:grid; gap:0.85rem;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+        <h2 style="font-size:1.1rem;">1. Upload &amp; Configure Dataset</h2>
+        <button type="button" id="wb-load-sample" class="btn small">Load Sample Sales CSV</button>
+      </div>
+
+      <label style="display:grid; gap:0.35rem; font-size:0.9rem;">
+        <span>CSV File (timestamp + target + optional covariates)</span>
+        <input type="file" id="wb-file" accept=".csv,text/csv" required>
+      </label>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+        <label style="display:grid; gap:0.3rem; font-size:0.85rem;">
+          <span>Timestamp Column</span>
+          <select id="wb-ts-col"></select>
+        </label>
+        <label style="display:grid; gap:0.3rem; font-size:0.85rem;">
+          <span>Target Column</span>
+          <select id="wb-target-col"></select>
+        </label>
+      </div>
+
+      <label style="display:grid; gap:0.3rem; font-size:0.85rem;">
+        <span>Covariates (comma-separated, optional)</span>
+        <input type="text" id="wb-covs" placeholder="e.g. marketing_spend, promo_active">
+      </label>
+
+      <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:0.75rem;">
+        <label style="display:grid; gap:0.3rem; font-size:0.85rem;">
+          <span>Eval Horizon (steps)</span>
+          <input type="number" id="wb-horizon" value="1" min="1" max="30">
+        </label>
+        <label style="display:grid; gap:0.3rem; font-size:0.85rem;">
+          <span>Future Steps</span>
+          <input type="number" id="wb-steps" value="14" min="1" max="90">
+        </label>
+        <label style="display:grid; gap:0.3rem; font-size:0.85rem;">
+          <span>Target Mode</span>
+          <select id="wb-mode">
+            <option value="delta" selected>Delta (additive)</option>
+            <option value="level">Level (direct)</option>
+            <option value="pct_return">Pct Return</option>
+          </select>
+        </label>
+      </div>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+        <label style="display:grid; gap:0.3rem; font-size:0.85rem;">
+          <span>Timestamp Gap Policy</span>
+          <select id="wb-gap">
+            <option value="flag" selected>Flag gaps (keep business days)</option>
+            <option value="interpolate">Interpolate regular grid</option>
+            <option value="ffill">Forward-fill regular grid</option>
+            <option value="ignore">Ignore gaps</option>
+          </select>
+        </label>
+        <label style="display:grid; gap:0.3rem; font-size:0.85rem;">
+          <span>Seasonal Period (optional)</span>
+          <input type="number" id="wb-period" placeholder="Auto (7d / 24h)" min="2" max="365">
+        </label>
+      </div>
+
+      <button type="submit" id="wb-submit" class="btn primary" style="margin-top:0.25rem;">
+        Run Leakage-Free Benchmark &amp; Forecast
+      </button>
+      <p id="wb-status" style="font-size:0.85rem; color:var(--text-secondary);"></p>
+    </form>
+
+    <div id="wb-summary-card" style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1.25rem; display:flex; flex-direction:column; gap:0.75rem;">
+      <h2 style="font-size:1.1rem;">2. Benchmark Summary</h2>
+      <p id="wb-summary-placeholder" style="color:var(--text-secondary); font-size:0.92rem;">
+        Upload a CSV or click <strong>Load Sample Sales CSV</strong> to inspect columns and run a chronological backtest.
+      </p>
+      <div id="wb-summary-content" style="display:none; gap:0.75rem; flex-direction:column;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+          <div>
+            <span style="font-size:0.8rem; color:var(--text-secondary);">Validation-Selected Winner</span>
+            <div id="wb-winner" style="font-size:1.25rem; font-weight:700; color:var(--success);"></div>
+          </div>
+          <a id="wb-download" class="btn primary small" href="#" download>Download Forecast CSV</a>
+        </div>
+        <div id="wb-meta" style="font-size:0.85rem; color:var(--text-secondary);"></div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
+            <thead>
+              <tr style="border-bottom:1px solid var(--border); text-align:left;">
+                <th style="padding:0.45rem;">Model</th>
+                <th style="padding:0.45rem;">Val MAE</th>
+                <th style="padding:0.45rem;">Test MAE</th>
+                <th style="padding:0.45rem;">Test RMSE</th>
+                <th style="padding:0.45rem;">sMAPE %</th>
+              </tr>
+            </thead>
+            <tbody id="wb-metrics-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="wb-charts-wrap" style="display:none; margin-top:1.5rem; gap:1.25rem; grid-template-columns:1fr;">
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1.25rem;">
+      <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Held-Out Test Window: Actual vs. Models</h2>
+      <canvas id="wb-backtest-chart" height="110"></canvas>
+    </div>
+    <div style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:1.25rem;">
+      <h2 style="font-size:1.05rem; margin-bottom:0.75rem;">Multi-Step Future Forecast (95% Validation Residual Band)</h2>
+      <canvas id="wb-future-chart" height="100"></canvas>
+    </div>
+  </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<script>
+(() => {
+  const fileInput = document.getElementById('wb-file');
+  const tsSelect = document.getElementById('wb-ts-col');
+  const targetSelect = document.getElementById('wb-target-col');
+  const covsInput = document.getElementById('wb-covs');
+  const statusEl = document.getElementById('wb-status');
+  const form = document.getElementById('wb-form');
+  const sampleBtn = document.getElementById('wb-load-sample');
+  let backtestChart = null;
+  let futureChart = null;
+  let activeFile = null;
+
+  function populateSelect(select, items, selected) {
+    select.innerHTML = '';
+    for (const item of items) {
+      const opt = document.createElement('option');
+      opt.value = item;
+      opt.textContent = item;
+      if (item === selected) opt.selected = true;
+      select.appendChild(opt);
+    }
+  }
+
+  async function inspectFile(file) {
+    activeFile = file;
+    statusEl.textContent = 'Inspecting CSV schema...';
+    const fd = new FormData();
+    fd.append('file', file);
+    const resp = await fetch('/api/workbench/inspect', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (!resp.ok) {
+      statusEl.textContent = data.detail || 'Failed to inspect CSV.';
+      return;
+    }
+    populateSelect(tsSelect, data.columns, data.suggested_timestamp_col);
+    populateSelect(targetSelect, data.numeric_columns, data.suggested_target_col);
+    covsInput.value = (data.suggested_covariates || []).join(', ');
+    statusEl.textContent = `Loaded ${data.filename}: ${data.rows} rows (inferred cadence: ${data.inferred_frequency}).`;
+  }
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files && fileInput.files[0]) {
+      inspectFile(fileInput.files[0]);
+    }
+  });
+
+  sampleBtn.addEventListener('click', async () => {
+    statusEl.textContent = 'Loading sample retail sales CSV...';
+    const resp = await fetch('/api/workbench/sample-csv');
+    const text = await resp.text();
+    const file = new File([text], 'sample_retail_sales.csv', { type: 'text/csv' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    fileInput.files = dt.files;
+    await inspectFile(file);
+  });
+
+  form.addEventListener('submit', async (evt) => {
+    evt.preventDefault();
+    const file = activeFile || (fileInput.files && fileInput.files[0]);
+    if (!file) {
+      statusEl.textContent = 'Please choose a CSV file or load the sample dataset first.';
+      return;
+    }
+    statusEl.textContent = 'Running horizon-purged backtest across 4 models...';
+    const fd = new FormData();
+    fd.append('file', file);
+    if (tsSelect.value) fd.append('timestamp_col', tsSelect.value);
+    if (targetSelect.value) fd.append('target_col', targetSelect.value);
+    fd.append('covariate_cols', covsInput.value || '');
+    fd.append('horizon', document.getElementById('wb-horizon').value);
+    fd.append('forecast_steps', document.getElementById('wb-steps').value);
+    fd.append('target_mode', document.getElementById('wb-mode').value);
+    fd.append('gap_policy', document.getElementById('wb-gap').value);
+    const periodVal = document.getElementById('wb-period').value;
+    if (periodVal) fd.append('seasonal_period', periodVal);
+
+    const resp = await fetch('/api/workbench/run', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (!resp.ok) {
+      statusEl.textContent = data.detail || 'Benchmark failed.';
+      return;
+    }
+
+    statusEl.textContent = `Completed run ${data.run_id} (tree backend: ${data.tree_backend}).`;
+    document.getElementById('wb-summary-placeholder').style.display = 'none';
+    const content = document.getElementById('wb-summary-content');
+    content.style.display = 'flex';
+    document.getElementById('wb-winner').textContent = data.winner_label;
+    document.getElementById('wb-download').href = data.download_url;
+    document.getElementById('wb-meta').textContent =
+      `Splits: train=${data.splits.train}, purge=${data.splits.purge_gap}, val=${data.splits.validation}, test=${data.splits.test} · ` +
+      `Gaps detected: ${data.gap_info.gap_count || 0} · Val residual p95: ${data.validation_residuals.p95}`;
+
+    const tbody = document.getElementById('wb-metrics-body');
+    tbody.innerHTML = '';
+    for (const m of data.models) {
+      const tr = document.createElement('tr');
+      tr.style.borderBottom = '1px solid var(--border-light)';
+      if (m.key === data.winner) tr.style.fontWeight = '700';
+      tr.innerHTML = `
+        <td style="padding:0.45rem;">${m.label}${m.key === data.winner ? ' ★' : ''}</td>
+        <td style="padding:0.45rem;">${m.validation_mae}</td>
+        <td style="padding:0.45rem;">${m.test_mae}</td>
+        <td style="padding:0.45rem;">${m.test_rmse}</td>
+        <td style="padding:0.45rem;">${m.test_smape_pct}%</td>
+      `;
+      tbody.appendChild(tr);
+    }
+
+    const chartsWrap = document.getElementById('wb-charts-wrap');
+    chartsWrap.style.display = 'grid';
+
+    if (backtestChart) backtestChart.destroy();
+    backtestChart = new Chart(document.getElementById('wb-backtest-chart'), {
+      type: 'line',
+      data: {
+        labels: data.test_series.timestamps.map(t => t.slice(0, 16).replace('T', ' ')),
+        datasets: [
+          { label: 'Actual', data: data.test_series.actual, borderColor: '#e6edf3', borderWidth: 2, pointRadius: 0 },
+          { label: 'NumPy DenseNetwork', data: data.test_series.predictions.DenseNetwork, borderColor: '#58a6ff', borderWidth: 2, pointRadius: 0 },
+          { label: data.tree_backend === 'lightgbm' ? 'LightGBM' : 'Ridge (Fallback)', data: data.test_series.predictions.LightGBM, borderColor: '#3fb950', borderWidth: 2, pointRadius: 0 },
+          { label: 'Seasonal Naive', data: data.test_series.predictions.SeasonalNaive, borderColor: '#d29922', borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 },
+        ],
+      },
+      options: { responsive: true, interaction: { mode: 'index', intersect: false } },
+    });
+
+    if (futureChart) futureChart.destroy();
+    futureChart = new Chart(document.getElementById('wb-future-chart'), {
+      type: 'line',
+      data: {
+        labels: data.future_forecast.map(r => r.timestamp_utc.slice(0, 16).replace('T', ' ')),
+        datasets: [
+          { label: `Forecast (${data.winner_label})`, data: data.future_forecast.map(r => r.predicted_value), borderColor: '#58a6ff', borderWidth: 2.5, pointRadius: 2 },
+          { label: 'Upper 95%', data: data.future_forecast.map(r => r.upper_bound_95), borderColor: 'rgba(88,166,255,0.45)', borderDash: [4, 4], borderWidth: 1.2, pointRadius: 0 },
+          { label: 'Lower 95%', data: data.future_forecast.map(r => r.lower_bound_95), borderColor: 'rgba(88,166,255,0.45)', borderDash: [4, 4], borderWidth: 1.2, pointRadius: 0 },
+        ],
+      },
+      options: { responsive: true, interaction: { mode: 'index', intersect: false } },
+    });
+  });
+})();
+</script>
+{% endblock %}

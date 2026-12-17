@@ -1,10 +1,14 @@
-from datetime import datetime, timezone, timedelta
+from datetime import UTC, datetime, timedelta
 
 
 def test_prediction_record_persists_and_resolves_from_target_observation(client, isolated_database, tmp_path, monkeypatch):
-    from app.db import get_db
-    from app.services.predictions import save_prediction, list_predictions, resolve_due_predictions
     import app.services.live_prices as live
+    from app.db import get_db
+    from app.services.predictions import (
+        list_predictions,
+        resolve_due_predictions,
+        save_prediction,
+    )
 
     conn = get_db()
     try:
@@ -17,7 +21,7 @@ def test_prediction_record_persists_and_resolves_from_target_observation(client,
     monkeypatch.setattr(live, 'LIVE_PRICES_DIR', tmp_path / 'live')
     monkeypatch.setattr(live, 'LIVE_PRICES_PATH', tmp_path / 'live' / 'live_prices.jsonl')
     monkeypatch.setattr(live, 'LIVE_PRICES_CSV_PATH', tmp_path / 'live' / 'live_price_history.csv')
-    target = datetime.now(timezone.utc) - timedelta(minutes=1)
+    target = datetime.now(UTC) - timedelta(minutes=1)
     saved = save_prediction(user_id, 'ripple', 'hourly', 1, 3.3, 3.0, '1 hour', 'RecentReturnBaseline',
                             1.0, 1.1, target.isoformat(), current_price_observed_at_utc=(target - timedelta(hours=1)).isoformat())
     assert saved['prediction_id']
@@ -31,12 +35,14 @@ def test_prediction_record_persists_and_resolves_from_target_observation(client,
 
 
 def test_resolution_never_uses_a_pre_target_candle_as_actual(monkeypatch):
-    import pandas as pd
-    from app.services.predictions import _actual_at_target
-    from app.services import data
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
 
-    target = datetime.now(timezone.utc) - timedelta(hours=2)
+    import pandas as pd
+
+    from app.services import data
+    from app.services.predictions import _actual_at_target
+
+    target = datetime.now(UTC) - timedelta(hours=2)
     old_candle = pd.DataFrame({
         'timestamp': [pd.Timestamp(target - timedelta(hours=1))],
         'close': [99.0],

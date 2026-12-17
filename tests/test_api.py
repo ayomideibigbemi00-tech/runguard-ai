@@ -55,7 +55,7 @@ def test_private_api_rejects_unauthenticated_requests(client):
 
 
 def test_backtest_endpoint_returns_metrics_for_valid_request(client, monkeypatch):
-    import app.main as main
+    from app import main
     _signup(client, 'backtest_test')
     monkeypatch.setattr(main, 'walk_forward_backtest', lambda coin_id, interval, horizon: {
         'coin_id': coin_id, 'interval': interval, 'horizon': horizon,
@@ -79,7 +79,7 @@ def test_data_queue_endpoint_has_expected_shape(client):
 
 
 def test_xrp_alias_is_accepted_after_auth(client, monkeypatch):
-    import app.main as main
+    from app import main
     from app.services.predictor import PredictionResult
     _signup(client, 'xrp_test')
     def fake_predict(coin_id, interval, horizon, user_id):

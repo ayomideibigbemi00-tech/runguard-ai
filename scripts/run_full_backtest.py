@@ -10,9 +10,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from config import COINS, HORIZONS
 from app.services.backtest import walk_forward_backtest
-from app.services.data import cache_info, get_retry_queue, ingest_jobs
+from app.services.data import cache_info, ingest_jobs
+from config import COINS, HORIZONS
 
 
 def flatten(result: dict) -> dict:
@@ -101,7 +101,7 @@ def main() -> int:
                     mae = metrics.get('mae_pct', 'N/A')
                     baseline = metrics.get('baseline_mae_pct', 'N/A')
                     print(f"  strategy={strategy} MAE={mae}% vs baseline={baseline}%")
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001
                     failures.append({'coin_id': coin_id, 'interval': interval, 'horizon': horizon, 'stage': 'backtest', 'error': str(exc)})
                     print(f'  FAILED: {exc}')
 

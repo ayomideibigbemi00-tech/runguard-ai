@@ -8,12 +8,13 @@ import pytest
 _TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix='runguard-ai-tests-'))
 os.environ['DATA_DIR'] = str(_TEST_DATA_DIR)
 os.environ['SECRET_KEY'] = 'test-only-secret-key-never-use-in-production-2026'
+os.environ.setdefault('TELEMETRY_ENABLED', 'false')
 os.environ.pop('RAILWAY_ENVIRONMENT', None)
 
 
 @pytest.fixture
 def isolated_database(tmp_path, monkeypatch):
-    import app.db as db
+    from app import db
     monkeypatch.setattr(db, 'DB_PATH', tmp_path / 'app.db')
     db.init_db()
     return db
@@ -22,6 +23,7 @@ def isolated_database(tmp_path, monkeypatch):
 @pytest.fixture
 def client(isolated_database):
     from fastapi.testclient import TestClient
+
     from app.main import app
     with TestClient(app) as test_client:
         yield test_client
