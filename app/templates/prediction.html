@@ -38,7 +38,7 @@
     {% if prediction %}
     <section id="result" class="panel result" data-prediction-id="{{ prediction.prediction_id }}">
       <div class="result-top">
-        <span id="direction-badge" class="badge {% if prediction.direction == 'UP' %}up{% else %}down{% endif %}">{{ prediction.direction }}</span>
+        <span id="direction-badge" class="badge {% if prediction.direction == 'UP' %}up{% elif prediction.direction == 'DOWN' %}down{% else %}flat{% endif %}">{{ prediction.direction }}</span>
         <span id="result-source" class="muted">{{ prediction.source }}</span>
       </div>
       <p id="result-coin" class="eyebrow">{{ prediction.coin_name }} ({{ prediction.symbol }}) · {{ prediction.interval }}</p>

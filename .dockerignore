@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+.pytest_cache
+.env
+.session_secret
+coingecko api key.txt
+data/cache/*
+data/models/*
+data/backtests/*
+!data/cache/.gitkeep
+!data/models/.gitkeep
+!data/backtests/.gitkeep

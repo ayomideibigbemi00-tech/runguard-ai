@@ -1,10 +1,14 @@
 from pathlib import Path
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, HTTPException, Form, Depends, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 import asyncio
+import os
+import re
+import sqlite3
 
 from config import COIN_MAP, COINS, HORIZONS, FEATURES, WINDOW_SIZE
 from app.services.predictor import predict
@@ -13,18 +17,29 @@ from app.services.predictions import save_prediction, list_predictions, resolve_
 from app.services.backtest import walk_forward_backtest
 from app.services.background import prediction_resolver_loop
 from app.db import init_db, get_db
-from app.auth import hash_password, verify_password, create_session_token, get_current_user
+from app.auth import hash_password, verify_password, create_session_token, get_current_user, validate_secret_configuration
 
 ROOT = Path(__file__).resolve().parent
-app = FastAPI(title='Runguard AI', version='3.1.0')
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    validate_secret_configuration()
+    init_db()
+    resolver_task = asyncio.create_task(prediction_resolver_loop())
+    try:
+        yield
+    finally:
+        resolver_task.cancel()
+        try:
+            await resolver_task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title='Runguard AI', version='3.2.0', lifespan=lifespan)
 app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
 templates = Jinja2Templates(directory=ROOT / 'templates')
-
-
-@app.on_event("startup")
-async def startup():
-    init_db()
-    asyncio.create_task(prediction_resolver_loop())
 
 class PredictRequest(BaseModel):
     coin_id: str
@@ -36,6 +51,8 @@ def base_context(request: Request, user=None):
         'request': request,
         'themes': ['light', 'dark', 'rose', 'amber'],
         'coins': COINS,
+        'features': FEATURES,
+        'window_size': WINDOW_SIZE,
         'user': user,
     }
 
@@ -45,19 +62,37 @@ def signup_page(request: Request):
 
 @app.post('/signup')
 def signup(request: Request, username: str = Form(...), password: str = Form(...)):
+    username = username.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,40}", username):
+        return templates.TemplateResponse(
+            request=request, name='signup.html',
+            context={**base_context(request), 'error': 'Username must be 3–40 characters and use only letters, numbers, dots, underscores, or hyphens.'},
+            status_code=400,
+        )
+    if len(password) < 8:
+        return templates.TemplateResponse(
+            request=request, name='signup.html',
+            context={**base_context(request), 'error': 'Password must contain at least 8 characters.'},
+            status_code=400,
+        )
+    try:
+        password_hash = hash_password(password)
+    except ValueError as exc:
+        return templates.TemplateResponse(request=request, name='signup.html', context={**base_context(request), 'error': str(exc)}, status_code=400)
     conn = get_db()
-    existing = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
-    if existing:
+    try:
+        cur = conn.execute("INSERT INTO users (username, password_hash) VALUES (?, ?)", (username, password_hash))
+        conn.commit()
+        user_id = cur.lastrowid
+    except sqlite3.IntegrityError:
+        return templates.TemplateResponse(request=request, name='signup.html', context={**base_context(request), 'error': 'That username is already taken.'}, status_code=409)
+    finally:
         conn.close()
-        return templates.TemplateResponse(request=request, name='signup.html', context={**base_context(request), 'error': 'Username already exists'})
-    password_hash = hash_password(password)
-    cur = conn.execute("INSERT INTO users (username, password_hash) VALUES (?, ?)", (username, password_hash))
-    conn.commit()
-    user_id = cur.lastrowid
-    conn.close()
     token = create_session_token(user_id)
-    response = RedirectResponse(url='/', status_code=302)
-    response.set_cookie("session", token, httponly=True, max_age=86400)
+    response = RedirectResponse(url='/', status_code=303)
+    response.set_cookie("session", token, httponly=True,
+                        secure=bool(request.url.scheme == 'https' or os.getenv('RAILWAY_ENVIRONMENT') or os.getenv('RENDER')),
+                        samesite='lax', max_age=86400, path='/')
     return response
 
 @app.get('/login', response_class=HTMLResponse)
@@ -67,25 +102,33 @@ def login_page(request: Request):
 @app.post('/login')
 def login(request: Request, username: str = Form(...), password: str = Form(...)):
     conn = get_db()
-    user = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
-    conn.close()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE username = ?", (username.strip(),)).fetchone()
+    finally:
+        conn.close()
     if not user or not verify_password(password, user['password_hash']):
         return templates.TemplateResponse(request=request, name='login.html', context={**base_context(request), 'error': 'Invalid username or password'})
     token = create_session_token(user['id'])
-    response = RedirectResponse(url='/', status_code=302)
-    response.set_cookie("session", token, httponly=True, max_age=86400)
+    response = RedirectResponse(url='/', status_code=303)
+    response.set_cookie("session", token, httponly=True, secure=bool(request.url.scheme == 'https' or os.getenv('RAILWAY_ENVIRONMENT') or os.getenv('RENDER')),
+                        samesite='lax', max_age=86400, path='/')
     return response
 
 @app.get('/logout')
 def logout():
     response = RedirectResponse(url='/', status_code=302)
-    response.delete_cookie("session")
+    response.delete_cookie("session", path='/', httponly=True, samesite='lax')
     return response
 
 @app.get('/', response_class=HTMLResponse)
 def home(request: Request):
     user = get_current_user(request)
     return templates.TemplateResponse(request=request, name='index.html', context={**base_context(request, user), 'page': 'home'})
+
+@app.get('/model', response_class=HTMLResponse)
+def model_page(request: Request):
+    user = get_current_user(request)
+    return templates.TemplateResponse(request=request, name='model.html', context={**base_context(request, user), 'page': 'model'})
 
 @app.get('/market', response_class=HTMLResponse)
 def market_page(request: Request):
@@ -97,7 +140,7 @@ def history_page(request: Request):
     user = get_current_user(request)
     if not user:
         return RedirectResponse(url='/login', status_code=302)
-    resolve_due_predictions()
+    resolve_due_predictions(user_id=user['id'])
     return templates.TemplateResponse(request=request, name='history.html', context={**base_context(request, user), 'page': 'history'})
 
 @app.get('/charts', response_class=HTMLResponse)
@@ -180,7 +223,7 @@ def api_predictions(request: Request, limit: int = 100, status: str | None = Non
     if not user:
         raise HTTPException(status_code=401, detail='Authentication required')
     try:
-        resolved = resolve_due_predictions()
+        resolved = resolve_due_predictions(user_id=user['id'])
         records = list_predictions(user_id=user['id'], limit=limit, status=status, coin_id=coin_id)
         return {'predictions': records, 'resolved_now': len(resolved), 'summary': prediction_summary(user_id=user['id'])}
     except ValueError as exc:
@@ -198,7 +241,7 @@ def api_prediction(prediction_id: str, request: Request):
     user = get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail='Authentication required')
-    resolve_due_predictions()
+    resolve_due_predictions(user_id=user['id'])
     records = list_predictions(user_id=user['id'], limit=500)
     for record in records:
         if str(record.get('prediction_id')) == prediction_id:
@@ -227,7 +270,7 @@ def api_prices(coin: str | None = None):
 def api_chart(coin_id: str):
     try:
         coin_id = normalize_coin_id(coin_id)
-        df, fallback = load_candles(coin_id, 'hourly', force_refresh=False, allow_fallback=True)
+        df, fallback = load_candles(coin_id, 'hourly', force_refresh=False, allow_fallback=False)
         df = df.tail(100)
         labels = df['timestamp'].dt.strftime('%Y-%m-%d %H:%M').tolist()
         prices = df['close'].tolist()
@@ -257,7 +300,7 @@ def api_status():
     status = {}
     for interval in ('hourly', 'daily'):
         try:
-            df, fallback = load_candles('bitcoin', interval)
+            df, fallback = load_candles('bitcoin', interval, allow_fallback=False)
             status[interval] = {'rows': len(df), 'source': 'synthetic' if fallback else 'coingecko'}
         except Exception as exc:
             status[interval] = {'error': str(exc)}

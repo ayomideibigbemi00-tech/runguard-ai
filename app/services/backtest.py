@@ -1,139 +1,86 @@
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 
-from config import FEATURES, HORIZONS
-from app.model.network import NeuralNetwork
-
-
-def _engineer_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Compute all features from raw OHLCV data."""
-    df = df.copy()
-    df['return_1'] = df['close'].pct_change(1)
-    df['return_3'] = df['close'].pct_change(3)
-    df['return_6'] = df['close'].pct_change(6)
-    df['sma_7'] = df['close'].rolling(window=7).mean()
-    df['sma_20'] = df['close'].rolling(window=20).mean()
-    df['volatility_7'] = df['close'].pct_change().rolling(window=7).std()
-    df['range_pct'] = (df['high'] - df['low']) / df['close']
-    return df[FEATURES]
+from app.services.data import load_candles
+from app.services.predictor import _train_model
 
 
-def _train_model(df, horizon, test_fraction=0.20, refit_every=24):
-    """Train the neural network for a single backtest window."""
-    features_df = _engineer_features(df)
+def _metrics(actual, predicted):
+    """Return MAE, RMSE, MAPE and directional accuracy, with errors in percent."""
+    actual = np.asarray(actual, dtype=float).reshape(-1)
+    predicted = np.asarray(predicted, dtype=float).reshape(-1)
+    if actual.shape != predicted.shape or actual.size == 0:
+        raise ValueError("actual and predicted must be non-empty arrays with equal shape")
+    error = predicted - actual
+    mae = float(np.mean(np.abs(error)) * 100.0)
+    rmse = float(np.sqrt(np.mean(error ** 2)) * 100.0)
+    denom = np.maximum(np.abs(actual), 1e-8)
+    mape = float(np.mean(np.abs(error) / denom) * 100.0)
+    direction = float(np.mean(np.sign(predicted) == np.sign(actual)) * 100.0)
+    return mae, rmse, mape, direction
 
-    # Train on the % return to the target candle, not the raw close price.
-    # Raw prices are wildly outside the scale the network's weights are
-    # initialized for, so training on them directly makes the gradients
-    # explode within a couple of epochs (the network outputs NaN forever
-    # after). Returns are small and roughly zero-centered, which this size
-    # of network can actually learn. See predictor.py for the same fix.
-    anchor_close = df['close']
-    future_close = df['close'].shift(-horizon)
-    target = ((future_close / anchor_close) - 1.0).rename('target')
 
-    combined = pd.concat([features_df, target], axis=1)
-    combined = combined.dropna()
-
-    X = combined[FEATURES].values.astype(np.float64)
-    y = combined['target'].values.astype(np.float64)
-    # 'close' is already one of FEATURES, so this is just each row's own
-    # anchor price - the price the % return was computed relative to.
-    anchor = combined['close'].values.astype(np.float64)
-
-    X = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
-    y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
-
-    if len(X) < 30:
-        raise ValueError("Not enough data")
-
-    split = int(len(X) * (1 - test_fraction))
-    X_train, X_test = X[:split], X[split:]
-    y_train, y_test = y[:split], y[split:]
-    anchor_test = anchor[split:]
-
-    mean = X_train.mean(axis=0)
-    std = X_train.std(axis=0) + 1e-8
-    # Clip standardized features: CoinGecko's market_chart endpoint only
-    # gives one price per candle, so open/high/low/close collapse to the
-    # same value for almost every row and 'range_pct' ends up with
-    # near-zero variance. Any row where it's briefly nonzero would
-    # otherwise standardize into a huge outlier and destabilize training.
-    X_train = np.clip((X_train - mean) / std, -5.0, 5.0)
-    X_test = np.clip((X_test - mean) / std, -5.0, 5.0)
-
-    # Standardize the target the same way the inputs are standardized.
-    # This is the missing piece that used to make training diverge.
-    y_mean = y_train.mean()
-    y_std = y_train.std() + 1e-8
-    y_train_scaled = (y_train - y_mean) / y_std
-
-    # Train neural network
-    model = NeuralNetwork(input_size=X_train.shape[1], hidden_size=32, learning_rate=0.01)
-    model.train(X_train, y_train_scaled, epochs=200)
-
-    # Evaluate
-    y_pred_test_scaled = np.array([model.predict(x.reshape(1, -1)) for x in X_test])
-    y_pred_test_scaled = np.nan_to_num(y_pred_test_scaled, nan=0.0, posinf=0.0, neginf=0.0)
-    y_pred_test = y_pred_test_scaled * y_std + y_mean
-
-    # Report error in price terms (easier to read than raw return numbers),
-    # rebuilding a price from each test row's own anchor close price.
-    pred_price = anchor_test * (1.0 + y_pred_test)
-    actual_price = anchor_test * (1.0 + y_test)
-
-    mae = np.mean(np.abs(pred_price - actual_price))
-    mae_pct = np.mean(np.abs((pred_price - actual_price) / actual_price)) * 100
-
-    # Baseline: "tomorrow looks like the most recent known return"
-    baseline_price = anchor_test * (1.0 + y_train[-1])
-    baseline_mae = np.mean(np.abs(baseline_price - actual_price))
-    baseline_mae_pct = np.mean(np.abs((baseline_price - actual_price) / actual_price)) * 100
-
-    # Directional accuracy: did the model get the sign of the move right?
-    # (Comparing predicted vs. actual return sign is well-defined per row,
-    # unlike comparing consecutive test rows to each other.)
-    directional_accuracy = float(np.mean(np.sign(y_pred_test) == np.sign(y_test)) * 100)
-
-    return mae, mae_pct, baseline_mae, baseline_mae_pct, directional_accuracy
+def _baseline_predictions(y_train, n_test: int, lookback: int = 2):
+    values = np.asarray(y_train, dtype=float).reshape(-1)
+    if values.size == 0 or n_test < 0 or lookback < 1:
+        raise ValueError("Training values must be non-empty and test length/lookback valid")
+    return np.full(int(n_test), float(np.mean(values[-int(lookback):])), dtype=float)
 
 
 def walk_forward_backtest(
     coin_id: str,
     interval: str,
     horizon: int,
-    test_fraction: float = 0.20,
-    refit_every: int = 24,
+    test_fraction: float = 0.15,
     require_real_data: bool = True,
 ) -> dict:
-    """
-    Perform a walk-forward backtest on a single coin/interval/horizon.
-    Returns metrics for analysis.
-    """
-    from app.services.data import load_candles
-    
-    # Load historical data
-    df, fallback = load_candles(coin_id, interval, allow_fallback=not require_real_data)
+    """Evaluate the MLP and recent-return baseline on a chronological holdout."""
+    df, is_synthetic = load_candles(coin_id, interval, allow_fallback=not require_real_data)
     if df is None or df.empty:
-        raise ValueError("No historical data available")
+        raise ValueError("No historical data available for backtesting")
+    if require_real_data and is_synthetic:
+        raise RuntimeError("Refusing synthetic backtest: only real CoinGecko candles are acceptable for evaluation.")
 
-    # Train and evaluate
-    mae, mae_pct, baseline_mae, baseline_mae_pct, correct_direction = _train_model(
-        df, horizon, test_fraction=test_fraction, refit_every=refit_every
-    )
+    result = _train_model(df, horizon, test_fraction=test_fraction)
+    actual = result['test_actual_returns']
+    model_pred = result['test_model_returns']
+    baseline_pred = result['test_baseline_returns']
+    selected_pred = result['test_selected_returns']
+    model_mae, model_rmse, model_mape, model_direction = _metrics(actual, model_pred)
+    baseline_mae, baseline_rmse, baseline_mape, baseline_direction = _metrics(actual, baseline_pred)
+    selected_mae, selected_rmse, selected_mape, selected_direction = _metrics(actual, selected_pred)
 
     return {
         'coin_id': coin_id,
         'interval': interval,
         'horizon': horizon,
-        'strategy': 'NeuralNetwork',
+        'strategy': result['strategy'],
         'metrics': {
-            'mae': float(mae),
-            'mae_pct': float(mae_pct),
-            'baseline_mae': float(baseline_mae),
-            'baseline_mae_pct': float(baseline_mae_pct),
-            'directional_accuracy': float(correct_direction),
+            'mae_pct': selected_mae,
+            'rmse_pct': selected_rmse,
+            'mape_pct': selected_mape,
+            'directional_accuracy_pct': selected_direction,
+            'baseline_mae_pct': baseline_mae,
+            'baseline_rmse_pct': baseline_rmse,
+            'baseline_mape_pct': baseline_mape,
+            'baseline_directional_accuracy_pct': baseline_direction,
+            'mlp_mae_pct': model_mae,
+            'mlp_rmse_pct': model_rmse,
+            'mlp_mape_pct': model_mape,
+            'mlp_directional_accuracy_pct': model_direction,
+            'model_beats_baseline_mae': bool(model_mae < baseline_mae),
+            'model_beats_baseline_rmse': bool(model_rmse < baseline_rmse),
+            'model_beats_baseline_directional_accuracy': bool(model_direction > baseline_direction),
+            'test_price_mae_pct': result['test_mae_pct'],
+            'baseline_test_price_mae_pct': result['baseline_test_mae_pct'],
         },
+        'interpretation': (
+            'The neural network outperformed the baseline on the validation window.'
+            if result['strategy'] == 'NeuralNetwork'
+            else 'The recent-return baseline performed better on validation, so the app selected it instead of forcing a weaker neural-network forecast.'
+        ),
+        'data_source': 'synthetic test data' if is_synthetic else 'CoinGecko historical candles',
+        'synthetic_data_used': bool(is_synthetic),
+        'evaluation_method': 'chronological holdout with horizon purging; validation-only strategy selection',
     }

@@ -23,12 +23,10 @@ def flatten(result: dict) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description='Run Runguard real-data walk-forward backtests.')
+    parser = argparse.ArgumentParser(description='Run Runguard real-data chronological holdout evaluations.')
     parser.add_argument('--coins', nargs='*', help='CoinGecko IDs or symbols; defaults to all 50 coins.')
     parser.add_argument('--intervals', nargs='*', choices=['hourly', 'daily'], default=['hourly', 'daily'])
-    parser.add_argument('--refit-hourly', type=int, default=24)
-    parser.add_argument('--refit-daily', type=int, default=7)
-    parser.add_argument('--test-fraction', type=float, default=0.20)
+    parser.add_argument('--test-fraction', type=float, default=0.15)
     parser.add_argument('--output', default='data/backtests/runguard_backtest.csv')
     parser.add_argument('--manifest', default='data/backtests/runguard_backtest_manifest.json')
     parser.add_argument('--max-ingest-passes', type=int, default=50)
@@ -57,6 +55,7 @@ def main() -> int:
     started = time.time()
     print(f'Runguard real-data backtest: {len(selected)} coins × {len(args.intervals)} intervals')
     print('Synthetic fallback is DISABLED for this audit.')
+    print('Evaluation uses chronological holdout windows with horizon purging; it is not a rolling-refit simulation.')
     print('CoinGecko data is ingested once into the local cache; the backtester reads local data.')
     print(f'Output: {out}')
 
@@ -94,7 +93,6 @@ def main() -> int:
                         interval,
                         horizon,
                         test_fraction=args.test_fraction,
-                        refit_every=args.refit_hourly if interval == 'hourly' else args.refit_daily,
                         require_real_data=True,
                     )
                     rows.append(flatten(result))

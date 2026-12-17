@@ -26,8 +26,8 @@ def make_supervised(candles: pd.DataFrame, horizon: int) -> tuple[np.ndarray, np
     values = df[FEATURES].to_numpy(dtype=np.float64)
     closes = df['close'].to_numpy(dtype=np.float64)
     x, y, target_close = [], [], []
-    for end in range(WINDOW_SIZE, len(df) - horizon):
-        x.append(values[end - WINDOW_SIZE:end].reshape(-1))
+    for end in range(WINDOW_SIZE - 1, len(df) - horizon):
+        x.append(values[end - WINDOW_SIZE + 1:end + 1].reshape(-1))
         y.append((closes[end + horizon] / closes[end]) - 1.0)
         target_close.append(closes[end + horizon])
     return np.asarray(x), np.asarray(y), np.asarray(target_close), df

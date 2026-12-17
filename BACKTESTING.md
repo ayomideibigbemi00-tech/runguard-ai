@@ -1,28 +1,38 @@
-# Runguard AI backtesting
+# RunGuard AI evaluation notes
 
-Runguard now includes a leakage-safe walk-forward backtest. This matters because a model can look brilliant if the test period quietly leaks into preprocessing or training. That is not prediction, it is hindsight wearing a lab coat.
+RunGuard compares a NumPy MLP against a simple recent-return baseline using real CoinGecko candles only. The endpoint and batch script use a chronological holdout design with horizon-sized purge gaps between train, validation, and test periods.
 
-## What is measured
+## Metrics
 
-- MAE of predicted future return, in percentage points.
-- RMSE of predicted future return, in percentage points.
-- Directional accuracy, meaning whether the predicted return has the same sign as the realized return.
-- The same three metrics for a simple baseline that predicts the mean of the most recent six known returns.
+- **MAE**: mean absolute error of predicted returns, shown in percentage points.
+- **RMSE**: square-root mean squared return error, shown in percentage points.
+- **MAPE**: mean absolute percentage error of returns. This can be unstable when actual returns are close to zero, so do not interpret it alone.
+- **Directional accuracy**: fraction of samples where the predicted return and realized return have the same sign.
+- **Price MAE percentage**: percentage error after converting return forecasts into prices using each test sample's anchor price.
 
-## What is held out
+## Data separation
 
-The final 20% of supervised samples are the test period. For each test sample, the network is trained only on samples that occurred earlier in time. Scalers are fitted inside each training window, never on the full dataset.
+- The first 70% of supervised rows are the training region.
+- The next region is used for early stopping and model-vs-baseline strategy selection.
+- The final region is held out for final testing.
+- Samples are removed at split boundaries by the forecast horizon so training labels do not extend into later windows.
+- Each supervised sample uses a 30-candle window with 12 features per candle. Feature and target scaling parameters are fitted only on the training region.
+- The final test window does not choose which strategy the app deploys.
 
-## Run a backtest
+## Run the evaluation
 
-Start the site, then POST JSON to `/api/backtest`:
+```bash
+python scripts/run_full_backtest.py --coins bitcoin ethereum --intervals hourly daily
+```
+
+The API accepts a request such as:
 
 ```json
 {"coin_id":"bitcoin","interval":"hourly","horizon":1}
 ```
 
-The API returns the metrics and whether the network beat the baseline on MAE, RMSE, and directional accuracy.
+The response includes the selected strategy, MLP metrics, baseline metrics, and a short interpretation. The batch script writes CSV results and a JSON manifest. A run with missing real data or unresolved ingestion jobs is incomplete, not a successful audit.
 
-## Important interpretation rule
+## Limitations
 
-A single successful backtest is not proof of a durable trading edge. Run multiple coins, intervals, horizons, and historical periods. Prefer results that remain better than the baseline across out-of-sample windows.
+This is a chronological holdout evaluation, not a rolling-refit trading simulation. CoinGecko's returned price/volume series are resampled into OHLC-like candles, so open/high/low/close may be very similar. That limits the information in several candle features. The app does not promise profitable trades, and performance can change sharply across coins, market regimes, horizons, and data availability.

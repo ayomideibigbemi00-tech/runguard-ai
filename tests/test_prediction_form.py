@@ -1,30 +1,21 @@
-from fastapi.testclient import TestClient
-from app.main import app
-
-client = TestClient(app)
-
-
-def test_prediction_form_returns_result(monkeypatch):
+def test_prediction_form_renders_result_for_authenticated_user(client, monkeypatch):
+    import app.main as main
     from app.services.predictor import PredictionResult
-    def fake_predict(coin_id, interval, horizon):
-        return PredictionResult(interval, horizon, '1 hour', 100.0, 105.0, 5.0, 5.0, 'Bullish', 'Synthetic offline fallback', 0.1, 'hybrid', 1.0, 1.2)
-    monkeypatch.setattr('app.main.predict', fake_predict)
-    r = client.post('/predict', data={'coin_id':'bitcoin','interval':'hourly','horizon':'1'}, follow_redirects=False)
-    assert r.status_code == 200
-    assert 'Prediction completed.' in r.text
-    assert 'Bitcoin (BTC)' in r.text
-    assert '105.00' in r.text
 
+    client.post('/signup', data={'username': 'form_test', 'password': 'valid-password-123'}, follow_redirects=False)
 
-def test_prediction_form_persists_prediction(monkeypatch, tmp_path):
-    import app.services.predictions as predictions
-    monkeypatch.setattr(predictions, 'PREDICTIONS_DIR', tmp_path)
-    monkeypatch.setattr(predictions, 'PREDICTIONS_PATH', tmp_path / 'predictions.jsonl')
-    monkeypatch.setattr(predictions, 'PREDICTIONS_CSV_PATH', tmp_path / 'prediction_history.csv')
-    from app.services.predictor import PredictionResult
-    def fake_predict(coin_id, interval, horizon):
-        return PredictionResult(interval, horizon, '1 hour', 100.0, 105.0, 5.0, 5.0, 'Bullish', 'Synthetic offline fallback', 0.1, 'hybrid', 1.0, 1.2, 'abc123', '2026-08-21T10:00:00Z', '2026-08-21T11:00:00Z', 'pending')
-    monkeypatch.setattr('app.main.predict', fake_predict)
-    r = client.post('/predict', data={'coin_id':'bitcoin','interval':'hourly','horizon':'1'}, follow_redirects=False)
-    assert r.status_code == 200
-    assert '105.00' in r.text
+    def fake_predict(coin_id, interval, horizon, user_id):
+        result = PredictionResult(
+            predicted_price=105.0, current_price=100.0, change_pct=5.0, direction='UP',
+            interval=interval, horizon=horizon, horizon_label='1 hour', strategy='NeuralNetwork',
+            validation_mae_pct=0.1, baseline_validation_mae_pct=0.2,
+            current_price_observed_at_utc='2026-10-09T10:00:00Z', target_time_utc='2026-10-09T11:00:00Z')
+        result.prediction_id = 1
+        return result
+
+    monkeypatch.setattr(main, 'predict', fake_predict)
+    response = client.post('/predict', data={'coin_id': 'bitcoin', 'interval': 'hourly', 'horizon': '1'}, follow_redirects=False)
+    assert response.status_code == 200
+    assert 'Prediction completed.' in response.text
+    assert 'Bitcoin (BTC)' in response.text
+    assert '105.00' in response.text

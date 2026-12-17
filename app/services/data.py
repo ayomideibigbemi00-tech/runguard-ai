@@ -324,7 +324,7 @@ def load_candles(
     coin_id: str,
     interval: str,
     force_refresh: bool = False,
-    allow_fallback: bool = True,
+    allow_fallback: bool = False,
 ) -> tuple[pd.DataFrame, bool]:
     coin_id = normalize_coin_id(coin_id)
     if interval not in {'hourly', 'daily'}:
@@ -342,18 +342,24 @@ def load_candles(
         remove_retry(coin_id, interval)
         return df, False
     except (RateLimitError, RetryableCoinGeckoError) as exc:
-        not_before = time.time() + (exc.retry_after or RETRY_MAX_SECONDS if isinstance(exc, RateLimitError) else RETRY_BASE_SECONDS)
+        delay = exc.retry_after if isinstance(exc, RateLimitError) and exc.retry_after is not None else (RETRY_MAX_SECONDS if isinstance(exc, RateLimitError) else RETRY_BASE_SECONDS)
+        not_before = time.time() + max(0.0, delay)
         attempt = int(next((q.get('attempt', 0) for q in _load_retry_queue() if _queue_key(q['coin_id'], q['interval']) == _queue_key(coin_id, interval)), 0)) + 1
         enqueue_retry(coin_id, interval, reason=str(exc), attempt=attempt, not_before=not_before)
-        if path.exists() and allow_fallback:
+        # Stale real data is safer than fabricated prices and remains usable when the API is down.
+        if path.exists():
             return _read_cache(coin_id, interval), False
+        if allow_fallback:
+            return _synthetic(coin_id, interval), True
         raise
     except PermanentCoinGeckoError:
-        if path.exists() and allow_fallback:
+        if path.exists():
             return _read_cache(coin_id, interval), False
+        if allow_fallback:
+            return _synthetic(coin_id, interval), True
         raise
     except Exception:
-        if path.exists() and allow_fallback:
+        if path.exists():
             return _read_cache(coin_id, interval), False
         if allow_fallback:
             return _synthetic(coin_id, interval), True

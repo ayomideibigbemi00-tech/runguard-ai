@@ -106,13 +106,13 @@ function startCountdown(targetTimeStr, elementId) {
   const element = document.getElementById(elementId);
   if (!element) return;
 
+  let interval = null;
   function update() {
     const now = Date.now();
     const diff = targetTime - now;
     if (diff <= 0) {
       element.textContent = "Expired";
-      clearInterval(interval);
-      // Optionally refresh the page or re-fetch status
+      if (interval !== null) clearInterval(interval);
       return;
     }
     const hours = Math.floor(diff / (1000 * 60 * 60));
@@ -121,7 +121,7 @@ function startCountdown(targetTimeStr, elementId) {
     element.textContent = `${hours}h ${minutes}m ${seconds}s`;
   }
   update();
-  const interval = setInterval(update, 1000);
+  if (targetTime > Date.now()) interval = setInterval(update, 1000);
 }
 
 // Start countdown on prediction result page
@@ -154,7 +154,7 @@ document.addEventListener('DOMContentLoaded', function() {
       const summary = data.summary || {};
       document.getElementById('summary-total').textContent = summary.total || 0;
       document.getElementById('summary-resolved').textContent = summary.resolved || 0;
-      document.getElementById('summary-accuracy').textContent = summary.avg_accuracy ? summary.avg_accuracy + '%' : 'N/A';
+      document.getElementById('summary-accuracy').textContent = summary.avg_accuracy !== null && summary.avg_accuracy !== undefined ? summary.avg_accuracy + '%' : 'N/A';
       document.getElementById('summary-correct').textContent = summary.correct_count || 0;
       
       let html = '';
@@ -164,9 +164,9 @@ document.addEventListener('DOMContentLoaded', function() {
         const horizon = pred.horizon_label || pred.horizon;
         const predicted = `$${Number(pred.predicted_price).toLocaleString(undefined, { maximumFractionDigits: 8 })}`;
         const currentPrice = `$${Number(pred.current_price).toLocaleString(undefined, { maximumFractionDigits: 8 })}`;
-        const actual = pred.actual_price ? `$${Number(pred.actual_price).toLocaleString(undefined, { maximumFractionDigits: 8 })}` : '---';
+        const actual = pred.actual_price ? `<span title="Observed at ${pred.actual_observation_time_utc || 'unknown time'}">$${Number(pred.actual_price).toLocaleString(undefined, { maximumFractionDigits: 8 })}</span>` : '---';
         const accuracy = pred.percentage_accuracy !== null && pred.percentage_accuracy !== undefined ? `<span class="positive">${pred.percentage_accuracy.toFixed(2)}%</span>` : '---';
-        const direction = pred.direction_correct === true ? '<span class="positive">Correct</span>' : (pred.direction_correct === false ? '<span class="negative">Wrong</span>' : 'Pending');
+        const direction = (pred.direction_correct === true || pred.direction_correct === 1) ? '<span class="positive">Correct</span>' : ((pred.direction_correct === false || pred.direction_correct === 0) && pred.direction_correct !== null ? '<span class="negative">Wrong</span>' : 'Pending');
         const statusClass = pred.status === 'resolved' ? 'positive' : 'muted';
         // Show countdown if pending and target time exists
         let statusHtml = '';

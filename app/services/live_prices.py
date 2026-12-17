@@ -106,6 +106,7 @@ def find_nearest_observation(
     target_time: datetime,
     *,
     max_distance_seconds: float | None = None,
+    after_target_only: bool = False,
 ) -> tuple[float, str] | None:
     """Return the nearest locally recorded live observation to target_time."""
     target = target_time.astimezone(timezone.utc)
@@ -120,6 +121,8 @@ def find_nearest_observation(
     for record in candidates:
         try:
             observed = datetime.fromisoformat(str(record['observed_at_utc']).replace('Z', '+00:00'))
+            if after_target_only and observed < target:
+                continue
             distance = abs((observed - target).total_seconds())
             if best_distance is None or distance < best_distance:
                 best = record

@@ -1,31 +1,47 @@
 from datetime import datetime, timezone, timedelta
 
 
-def test_prediction_record_and_expiry_resolution(monkeypatch, tmp_path):
-    import app.services.predictions as svc
-    monkeypatch.setattr(svc, 'PREDICTIONS_DIR', tmp_path)
-    monkeypatch.setattr(svc, 'PREDICTIONS_PATH', tmp_path / 'predictions.jsonl')
-    monkeypatch.setattr(svc, 'PREDICTIONS_CSV_PATH', tmp_path / 'prediction_history.csv')
+def test_prediction_record_persists_and_resolves_from_target_observation(client, isolated_database, tmp_path, monkeypatch):
+    from app.db import get_db
+    from app.services.predictions import save_prediction, list_predictions, resolve_due_predictions
+    import app.services.live_prices as live
 
-    created = datetime(2026, 8, 21, 9, 0, tzinfo=timezone.utc)
-    record = svc.create_prediction(
-        coin_id='ripple', interval='hourly', horizon=1,
-        current_price=3.0, predicted_price=3.3, predicted_change=0.3,
-        predicted_change_pct=10.0, predicted_direction='Bullish',
-        source='CoinGecko market data', created_at=created,
-    )
-    assert record['status'] == 'pending'
-    assert record['prediction_id']
-    assert (tmp_path / 'prediction_history.csv').exists()
+    conn = get_db()
+    try:
+        cur = conn.execute('INSERT INTO users (username, password_hash) VALUES (?, ?)', ('storage_test', 'test-hash'))
+        conn.commit()
+        user_id = cur.lastrowid
+    finally:
+        conn.close()
 
-    import pandas as pd
-    fake = pd.DataFrame({
-        'timestamp': [pd.Timestamp('2026-08-21T09:00:00Z'), pd.Timestamp('2026-08-21T10:00:00Z')],
-        'close': [3.0, 3.5],
-    })
-    monkeypatch.setattr(svc, '_fetch_market_chart', lambda coin_id, interval, days: fake)
-    resolved = svc.resolve_due_predictions(now=created + timedelta(hours=1, minutes=1))
+    monkeypatch.setattr(live, 'LIVE_PRICES_DIR', tmp_path / 'live')
+    monkeypatch.setattr(live, 'LIVE_PRICES_PATH', tmp_path / 'live' / 'live_prices.jsonl')
+    monkeypatch.setattr(live, 'LIVE_PRICES_CSV_PATH', tmp_path / 'live' / 'live_price_history.csv')
+    target = datetime.now(timezone.utc) - timedelta(minutes=1)
+    saved = save_prediction(user_id, 'ripple', 'hourly', 1, 3.3, 3.0, '1 hour', 'RecentReturnBaseline',
+                            1.0, 1.1, target.isoformat(), current_price_observed_at_utc=(target - timedelta(hours=1)).isoformat())
+    assert saved['prediction_id']
+    assert list_predictions(user_id, limit=1)[0]['status'] == 'pending'
+    live.record_price_snapshot({'ripple': {'price': 3.5}}, observed_at=target + timedelta(seconds=10))
+    resolved = resolve_due_predictions(user_id=user_id)
     assert len(resolved) == 1
     assert resolved[0]['actual_price'] == 3.5
-    assert resolved[0]['direction_correct'] is True
     assert resolved[0]['status'] == 'resolved'
+    assert list_predictions(user_id, limit=1)[0]['direction_correct'] == 1
+
+
+def test_resolution_never_uses_a_pre_target_candle_as_actual(monkeypatch):
+    import pandas as pd
+    from app.services.predictions import _actual_at_target
+    from app.services import data
+    from datetime import datetime, timezone, timedelta
+
+    target = datetime.now(timezone.utc) - timedelta(hours=2)
+    old_candle = pd.DataFrame({
+        'timestamp': [pd.Timestamp(target - timedelta(hours=1))],
+        'close': [99.0],
+    })
+    monkeypatch.setattr(data, 'load_candles', lambda *args, **kwargs: (old_candle, False))
+    monkeypatch.setattr(data, 'fetch_current_prices', lambda *args, **kwargs: {})
+    result = _actual_at_target('bitcoin', 'hourly', target)
+    assert result is None

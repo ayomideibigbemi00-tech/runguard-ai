@@ -1,136 +1,113 @@
-# Runguard AI
+# RunGuard AI
 
-## Multi-Horizon Cryptocurrency Forecasting with a Neural Network
+**Multi-Horizon Cryptocurrency Forecasting with a NumPy Neural Network**
 
-Runguard AI is a web application that uses a neural network built from scratch with NumPy to forecast cryptocurrency prices across multiple timeframes. It provides live price data, interactive charts, and prediction tools for up to 20 cryptocurrencies.
+RunGuard AI is a website-first cryptocurrency forecasting project built with FastAPI and a neural network implemented directly in NumPy. It uses CoinGecko market data, shows current prices, supports hourly and daily forecast horizons, and stores prediction outcomes for later evaluation.
 
----
-
-## 📖 Table of Contents
-
-1. [Overview](#overview)
-2. [Features](#features)
-3. [How It Works](#how-it-works)
-4. [Tech Stack](#tech-stack)
-5. [Neural Network Architecture](#neural-network-architecture)
-6. [Data Pipeline](#data-pipeline)
-7. [Backtesting](#backtesting)
-8. [Live Deployment](#live-deployment)
-9. [Future Improvements](#future-improvements)
-
----
-
-## Overview
-
-Cryptocurrency markets are notoriously volatile and difficult to predict. Runguard AI attempts to address this challenge by applying a **feedforward neural network** to historical price data, aiming to forecast future price movements with a **multi-horizon approach** (from 1 hour to 30 days).
-
-The project is designed as a **website-first MVP**, allowing users to:
-- Select from a curated list of cryptocurrencies
-- Choose between hourly or daily candle data
-- Predict future prices across various timeframes
-- View live prices and interactive charts
-
----
+> **Research/educational software, not financial advice.** Crypto prices are noisy and can move sharply. A low historical error does not guarantee future performance. Never treat a forecast as a promise or invest money you cannot afford to lose.
 
 ## Features
 
-- **Live Price Tracking** – Real-time prices for multiple cryptocurrencies via CoinGecko API
-- **Neural Network Predictions** – Forecast prices using a custom NumPy implementation
-- **Multi-Horizon Forecasting** – Predict from 1 hour to 30 days ahead
-- **Interactive Charts** – Visualize price history and predictions
-- **Live Price Table** – See all coins at a glance on the home page
-- **Theme Switcher** – Choose between Dark, Light, Rose, and Amber themes
-- **Responsive Design** – Works on desktop, tablet, and mobile
-- **Backtesting** – Validate model accuracy with walk-forward testing
-- **Prediction History** – Track past predictions and their outcomes
+- 50 CoinGecko assets, selected by CoinGecko API ID.
+- Hourly horizons from 1 hour up to 30 days, plus daily horizons from 1 to 30 days.
+- Live market-price anchoring: forecasted returns are applied to the current price fetched for that request.
+- NumPy-only MLP with two ReLU hidden layers, He initialization, mini-batch Adam, gradient clipping, L2 regularization, and early stopping.
+- A recent-return baseline is evaluated alongside the MLP. Strategy selection uses validation data, not the final test window.
+- Chronological train/validation/test windows with horizon-sized purge gaps to reduce label leakage.
+- Account registration/login, signed sessions, SQLite prediction history, and target-time outcome resolution.
+- Four visual themes, responsive templates, charts, market pages, and history view.
+- CoinGecko request throttling and a persistent retry queue for rate-limited ingestion.
+- No synthetic-price fallback is used for forecasts, chart endpoints, ingestion audits, or reported evaluation. If CoinGecko is unavailable, the app uses cached **real** candles when available or shows an error.
 
----
+## Requirements
 
-## How It Works
+- Python 3.11 recommended.
+- A CoinGecko API key is optional. Without one, the public API's lower rate limits apply.
+- Network access is needed to fetch current prices and refresh market data. Cached real candles can be used when refresh requests fail.
 
-1. **Data Collection** – The app fetches historical market data from CoinGecko's API
-2. **Feature Engineering** – Raw price data is transformed into technical indicators
-3. **Model Training** – A neural network is trained on historical data
-4. **Live Prediction** – The model uses the latest live price to make forecasts
-5. **Result Display** – Predictions are anchored to the actual live market price
+## Run locally on Windows
 
----
+1. Extract this ZIP to a normal folder, for example `C:\Users\YourUser\Documents\runguard_work`.
+2. Copy `.env.example` to `.env`. Leave `COINGECKO_API_KEY` blank if you do not have a key. The app creates a persistent random local session secret automatically when `SECRET_KEY` is blank.
+3. Double-click `run_website.bat`, or run these commands in PowerShell from the project folder:
 
-## Tech Stack
+   ```powershell
+   py -3.11 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+   ```
 
-| Component | Technology |
-|-----------|------------|
-| **Backend** | Python, FastAPI, Uvicorn |
-| **Frontend** | HTML, CSS, JavaScript |
-| **Machine Learning** | NumPy (from scratch) |
-| **Data Source** | CoinGecko API |
-| **Database** | Local file-based cache (CSV/JSON) |
-| **Deployment** | Railway |
-| **Styling** | Custom CSS |
+4. Open `http://127.0.0.1:8765`.
+5. Create an account before using the prediction page. Passwords must contain at least 8 characters.
 
----
+To run tests locally:
 
-## Neural Network Architecture
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+```
 
-The neural network is implemented **from scratch** using only NumPy, with no external ML libraries.
+The test suite uses an isolated temporary database and does not call the real CoinGecko API as part of normal test collection.
 
-### Structure:
-- **Input Layer**: 12 features (OHLCV, returns, SMA, volatility, etc.)
-- **Hidden Layers**: 32 neurons with ReLU activation
-- **Output Layer**: 1 neuron (predicted price)
+## Configuration
 
-### Training:
-- **Optimizer**: Gradient Descent
-- **Loss Function**: Mean Squared Error (MSE)
-- **Validation**: Chronological split (80/20)
+| Variable | Purpose |
+|---|---|
+| `COINGECKO_API_KEY` | Optional CoinGecko Demo/Pro API key. Keep it in environment variables or `.env`, never commit it. |
+| `COINGECKO_BASE_URL` | API base URL, default `https://api.coingecko.com/api/v3`. |
+| `COINGECKO_VS_CURRENCY` | Quote currency, default `usd`. |
+| `CACHE_EXPIRY_HOURS` | Cache freshness window, default 24 hours. |
+| `REQUEST_TIMEOUT_SECONDS` | HTTP request timeout. |
+| `COINGECKO_REQUESTS_PER_MINUTE` | Local request limit, default 30; use a lower value to be conservative. |
+| `DATA_DIR` | Directory for SQLite database, market caches, retry state, live-price snapshots, and model/backtest artifacts. |
+| `SECRET_KEY` | Stable signing secret for sessions. Set a strong random value in hosting. |
+| `DATABASE_PATH` | Optional explicit SQLite file path; otherwise `DATA_DIR/app.db`. |
 
-### Ensemble Strategy:
-The model compares its predictions against a **simple recent-return baseline** and selects the better-performing strategy on validation data, ensuring robustness.
+Generate a production session secret with:
 
----
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
 
-## Data Pipeline
+## Deployment notes
 
-1. **API Call** – Fetch historical market data from CoinGecko
-2. **Caching** – Store data locally to reduce API calls
-3. **Feature Engineering** – Calculate returns, moving averages, volatility
-4. **Model Training** – Train a horizon-specific model
-5. **Live Anchoring** – Combine historical predictions with live prices
+- The included `Dockerfile` works with a platform that supports Docker deployments. Railway configuration is also included.
+- Configure `SECRET_KEY` in the hosting service's environment. The app intentionally refuses to start on Railway if this is missing.
+- Attach a **persistent volume** and set `DATA_DIR` to its mount path. Without persistent storage, SQLite accounts, prediction history, cached data, and snapshots may disappear during redeploys.
+- Never commit `.env`, `.session_secret`, API keys, a local database, `.git`, or a virtual environment. Rotate any API key that was previously included in a shared archive.
+- On hosted environments, use HTTPS. Session cookies are HTTP-only and `SameSite=Lax`; they are marked `Secure` when HTTPS/Railway is detected.
 
----
+## Model and evaluation
 
-## Backtesting
+The MLP receives a flattened 30-candle window containing 12 engineered features per candle (360 inputs total): OHLCV, short returns, moving averages, rolling volatility, and candle range. Input and target scalers are fitted on the training window only. Trained weights and scalers are cached as safe NumPy `.npz` files keyed to the data fingerprint and forecast horizon, so repeat predictions reuse the model until the source data changes. The model predicts a future percentage return; that return is converted to a price using the latest live price, not an old candle close.
 
-The backtesting module performs **walk-forward validation** to assess model performance on unseen data.
+The validation window chooses between the MLP and a recent-return baseline. A separate chronological test window reports out-of-sample results. Horizon-sized gaps between splits prevent training targets near a boundary from reaching into the next window. The `/api/backtest` endpoint reports the MLP and baseline metrics side by side.
 
-### Metrics:
-- **MAE** (Mean Absolute Error)
-- **RMSE** (Root Mean Square Error)
-- **Directional Accuracy**
+This is a chronological holdout evaluation, **not** a full rolling-refit trading simulation. Do not describe it as a profitable trading strategy or a guaranteed predictor.
 
-### Results:
-Backtest results are saved to `data/backtests/runguard_backtest.csv` for analysis.
+## Main folders
 
----
+- `app/main.py` – FastAPI routes and page handlers.
+- `app/auth.py` – password hashing and signed sessions.
+- `app/db.py` – SQLite database path and schema migrations.
+- `app/model/network.py` – NumPy neural network implementation.
+- `app/services/predictor.py` – feature preparation, leakage-aware split, model selection, live-price anchoring.
+- `app/services/data.py` – CoinGecko API client, real-data cache, throttling, retry queue.
+- `app/services/live_prices.py` – timestamped live-price snapshots.
+- `app/services/predictions.py` – prediction history and target-time resolution.
+- `app/services/backtest.py` – held-out model/baseline evaluation.
+- `app/templates/`, `app/static/` – web interface.
+- `tests/` – automated checks.
+- `scripts/` – ingestion, backtesting, and optional coin-cache checks.
 
-## Live Deployment
+## Data ingestion and evaluation scripts
 
-The application is deployed on **Railway** and accessible publicly.
+To ingest historical candles for all configured coins and intervals, run `run_data_ingest.bat` on Windows. This may consume many CoinGecko requests. Rate-limited jobs are persisted for later retry.
 
-**Live URL**: `https://web-production-9fd1b.up.railway.app`
+To run the full historical evaluation, use `run_full_backtest.bat` or:
 
----
+```bash
+python scripts/run_full_backtest.py --coins bitcoin ethereum --intervals hourly daily
+```
 
-## Future Improvements
-
-- Add more cryptocurrencies
-- Implement LSTM/GRU architectures
-- Incorporate sentiment analysis
-- Add portfolio management features
-- Integrate real-time WebSocket updates
-
----
-
-## License
-
-This project is for educational purposes only. Use at your own risk.
+A full 50-coin run can take a long time and may be limited by CoinGecko quotas. Start with a small subset first.

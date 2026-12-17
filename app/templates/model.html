@@ -1,3 +1,30 @@
-{% extends 'base.html' %}{% block title %}Runguard AI · Model{% endblock %}
-{% block content %}<section class="container page"><p class="eyebrow">MODEL</p><h1>Neural network, not a mystery box.</h1><p class="lead">A compact feed-forward network takes the last {{ window_size }} candles and learns the future percentage return for the selected horizon.</p><div class="grid two"><article class="panel"><h3>Architecture</h3><p>Flattened candle window → dense hidden layer (ReLU) → single regression output. Training uses mini-batch gradient descent, validation loss, and early stopping.</p></article><article class="panel"><h3>Features</h3><div class="chips">{% for f in features %}<span>{{ f }}</span>{% endfor %}</div></article></div><div class="panel"><h3>Pipeline</h3><div class="pipeline"><span>CoinGecko</span><b>→</b><span>OHLC candles</span><b>→</b><span>features</span><b>→</b><span>NumPy model</span><b>→</b><span>prediction</span></div></div></section>{% endblock %}
-<div class="panel" style="margin-top:1rem"><h3>How Runguard is evaluated</h3><p>Accuracy claims are based on chronological, walk-forward testing. The final test period is held out, and every prediction is produced using only data available before that prediction. Runguard compares the neural network with a simple recent-return baseline, because a model that cannot beat a dumb baseline has not earned the right to sound clever.</p><p>Use <code>POST /api/backtest</code> with a coin, interval, and horizon to run a research backtest.</p></div>
+{% extends 'base.html' %}
+{% block title %}RunGuard AI · Model{% endblock %}
+{% block content %}
+<section class="page">
+  <p class="eyebrow">MODEL</p>
+  <h1>Neural network, not a mystery box.</h1>
+  <p class="lead">The model learns from the latest {{ window_size }} historical candles and forecasts a future percentage return for the selected coin and horizon.</p>
+  <div class="grid two">
+    <article class="panel">
+      <h3>Architecture</h3>
+      <p>{{ window_size }} candles × {{ features|length }} features = {{ window_size * (features|length) }} inputs → 64 ReLU neurons → 32 ReLU neurons → 1 linear return output.</p>
+      <p>Training uses He initialization, mini-batch Adam, gradient clipping, L2 regularization, and validation-based early stopping. The model is implemented with NumPy.</p>
+    </article>
+    <article class="panel">
+      <h3>Features per candle</h3>
+      <div class="chips">{% for f in features %}<span>{{ f }}</span>{% endfor %}</div>
+    </article>
+  </div>
+  <div class="panel">
+    <h3>Prediction pipeline</h3>
+    <div class="pipeline"><span>CoinGecko candles</span><b>→</b><span>12 features × 30 candles</span><b>→</b><span>NumPy MLP</span><b>→</b><span>validation baseline gate</span><b>→</b><span>live-price anchor</span></div>
+  </div>
+  <div class="panel" style="margin-top:1rem">
+    <h3>How RunGuard is evaluated</h3>
+    <p>The first 70% of supervised samples form the training region. A later validation region is used for early stopping and model-versus-baseline selection. The final chronological test region remains separate, and horizon-sized gaps reduce leakage across split boundaries.</p>
+    <p>RunGuard compares the neural network with a recent-return baseline. If the baseline performs better on validation data, the app uses the baseline instead of forcing a weaker neural-network forecast.</p>
+    <p>Use <code>POST /api/backtest</code> with a coin, interval, and horizon to run a research evaluation. Results are not a guarantee of future performance.</p>
+  </div>
+</section>
+{% endblock %}

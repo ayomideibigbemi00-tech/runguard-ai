@@ -18,7 +18,7 @@ def test_real_backtest_contract_rejects_synthetic(monkeypatch):
     })
     monkeypatch.setattr(backtest, 'load_candles', lambda *a, **k: (fake, True))
     try:
-        backtest.walk_forward_backtest('bitcoin', 'hourly', 1, require_real_data=True, refit_every=24)
+        backtest.walk_forward_backtest('bitcoin', 'hourly', 1, require_real_data=True)
     except RuntimeError as exc:
         assert 'Refusing synthetic backtest' in str(exc)
     else:
